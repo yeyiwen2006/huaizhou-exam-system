@@ -202,7 +202,8 @@ internal static class ApiEndpointResults
             correlationId,
             VersioningCode(result.ErrorCode),
             VersioningMessage(result.ErrorCode),
-            status);
+            status,
+            retryable: result.ErrorCode == VersioningErrorCode.PaperInstallationPending);
     }
 
     public static IResult InvalidRequestId(
@@ -293,6 +294,7 @@ internal static class ApiEndpointResults
         VersioningErrorCode.InvalidSchedule => "考试时间无效，结束时间必须晚于开始时间。",
         VersioningErrorCode.InvalidRequest => "提交的内容不完整或格式无效，请核对后重试。",
         VersioningErrorCode.InvalidStateTransition => "当前考试或参加考试状态不允许这项操作，请刷新后核对。",
+        VersioningErrorCode.PaperInstallationPending => "服务器正在等待本机的试卷安装回执，稍后会继续上报复核。",
         VersioningErrorCode.ExamEnded => "考试已经结束，不能继续修改这项内容。",
         VersioningErrorCode.PublicationNotReady => "试卷或计分材料尚未通过完整校验，未发布。",
         VersioningErrorCode.InitialPublicationWindowClosed => "已达到最新保存的开考时间或考试已经开始，首次试卷未发布。请调整并保存考试时间后，使用原预览重试发布。",
@@ -320,6 +322,7 @@ internal static class ApiEndpointResults
         VersioningErrorCode.InvalidSchedule => "INVALID_SCHEDULE",
         VersioningErrorCode.InvalidRequest => "INVALID_REQUEST",
         VersioningErrorCode.InvalidStateTransition => "INVALID_STATE_TRANSITION",
+        VersioningErrorCode.PaperInstallationPending => "PAPER_INSTALLATION_PENDING",
         VersioningErrorCode.ExamEnded => "EXAM_ENDED",
         VersioningErrorCode.PublicationNotReady => "PUBLICATION_NOT_READY",
         VersioningErrorCode.InitialPublicationWindowClosed => "INITIAL_PUBLICATION_WINDOW_CLOSED",

@@ -17,7 +17,7 @@ public sealed record VersionedEncryptedResource(
     DateTimeOffset CreatedAt,
     string CreatedBy);
 
-public sealed class PostgresVersionedResourceStore(
+public sealed partial class PostgresVersionedResourceStore(
     NpgsqlDataSource dataSource,
     ManagedNodeEncryptionPolicy? policy = null)
 {
@@ -97,20 +97,9 @@ public sealed class PostgresVersionedResourceStore(
                    resource.resource_version, resource.encrypted_content,
                    resource.encryption_envelope::text, resource.created_at, resource.created_by
               FROM exam.versioned_resources AS resource
-              JOIN authorized_preparations AS preparation
-                ON preparation.preparation_id = $2
-             WHERE resource.resource_id = $1
-               AND preparation.session_id = $3
-               AND preparation.device_id = $4
-               AND resource.exam_id = preparation.exam_id
-               AND resource.resource_kind = 'paper-package'
-               AND resource.resource_version = preparation.paper_version;
-            """;
+            """ + "\n" + PreparedResourceAccess;
         await using var command = dataSource.CreateCommand(sql);
-        command.Parameters.AddWithValue(resourceId);
-        command.Parameters.AddWithValue(preparationId);
-        command.Parameters.AddWithValue(sessionId);
-        command.Parameters.AddWithValue(authenticatedDeviceId);
+        AddPreparationParameters(command, resourceId, preparationId, sessionId, authenticatedDeviceId);
         await using var reader = await command.ExecuteReaderAsync(cancellationToken);
         return await reader.ReadAsync(cancellationToken) ? ReadResource(reader) : null;
     }

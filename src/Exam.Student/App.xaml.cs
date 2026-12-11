@@ -1,6 +1,7 @@
 using System.IO;
 using System.Net.Http;
 using System.Windows;
+using Exam.Contracts.Participation;
 using Exam.Student.Core;
 
 namespace Exam.Student;
@@ -109,6 +110,9 @@ public sealed class AppServices
         { Interval = TimeSpan.FromMilliseconds(500) };
     private bool _presenceEnabled;
     private bool _presenceBusy;
+    private (string Session, string? Server, string Device, long Epoch)? _recoveryTarget;
+    private CancellationTokenSource? _fixedRecovery;
+    private DateTimeOffset _nextFixedRecovery;
     private string _page = "登录";
     private string? _pageExamId;
     private bool _focused = true;
@@ -220,6 +224,7 @@ public sealed class AppServices
 
     private async void RefreshPresence()
     {
+        ScheduleFixedRecovery();
         if (!_presenceEnabled || _presenceBusy || _presence is not { } reporter ||
             Device?.Status != Exam.Contracts.Activation.ActivationStatus.Active || _presenceCancellation is null) return;
         if (!ReferenceEquals(_presenceRuntime, Session.ActiveExam))
@@ -239,10 +244,53 @@ public sealed class AppServices
         finally { _presenceBusy = false; }
     }
 
+    private void ScheduleFixedRecovery()
+    {
+        // Runtime state may be raised by a background worker. The existing UI timer also checks for login and takeover.
+        if (Application.Current is { } app && !app.Dispatcher.CheckAccess()) return;
+        if (!_presenceEnabled || Session.LoginResult is not { } session ||
+            Device is not { Status: Exam.Contracts.Activation.ActivationStatus.Active } device || session.DeviceId != device.DeviceId)
+        {
+            _fixedRecovery?.Cancel();
+            _recoveryTarget = null;
+            return;
+        }
+        var target = (session.SessionId, device.ServerId, device.DeviceId, device.ServerEpoch);
+        if (_recoveryTarget != target)
+        {
+            _fixedRecovery?.Cancel();
+            _recoveryTarget = target;
+            _nextFixedRecovery = DateTimeOffset.MinValue;
+        }
+        if (_fixedRecovery is not null || DateTimeOffset.UtcNow < _nextFixedRecovery) return;
+        _fixedRecovery = new();
+        _ = RecoverAsync(session, device, _fixedRecovery);
+    }
+
+    private async Task RecoverAsync(StudentSessionResult session, DeviceRecord device, CancellationTokenSource source)
+    {
+        try
+        {
+            var result = await SubmissionSyncService.RecoverFixedSubmissionsAsync(Api, LocalState, device, session, source.Token);
+            if (source.IsCancellationRequested || !ReferenceEquals(Session.LoginResult, session) || Device?.ServerEpoch != device.ServerEpoch) return;
+            _nextFixedRecovery = result.Retry ? DateTimeOffset.UtcNow.AddSeconds(30) : DateTimeOffset.MaxValue;
+            foreach (var receipt in result.Receipts) Session.RecordSubmission(receipt);
+            Session.SubmissionRecoveryStatus = result.Message;
+        }
+        catch (OperationCanceledException) when (source.IsCancellationRequested) { }
+        finally
+        {
+            _fixedRecovery = null;
+            source.Dispose();
+        }
+    }
+
     public async Task StopPresenceAsync()
     {
         if (!_presenceEnabled) return;
         _presenceEnabled = false;
+        _fixedRecovery?.Cancel();
+        _recoveryTarget = null;
         _presenceTimer.Stop();
         if (_presenceRuntime is not null) _presenceRuntime.StateChanged -= OnPresenceRuntimeChanged;
         if (_presence is { } reporter && Device?.Status == Exam.Contracts.Activation.ActivationStatus.Active)

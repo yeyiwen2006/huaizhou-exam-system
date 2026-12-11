@@ -14,7 +14,23 @@ public sealed partial class StudentExamRuntime
         string EventId, DateTimeOffset LostAt, DateTimeOffset RegainedAt, long DurationMilliseconds);
 
     /// <summary>发件箱复核载荷：RequestId 入队时生成，同一版本重试沿用。</summary>
-    public sealed record ReviewConfirmationPayload(long PaperVersion, string RequestId);
+    public sealed record ReviewConfirmationPayload(long PaperVersion, string RequestId,
+        string? ParticipationId = null, string? DeviceId = null, long EntryVersion = 0, long AuthorizationVersion = 0)
+    {
+        internal PendingUploadRecord ToUpload() => new($"review:{PaperVersion}", "review",
+            JsonSerializer.Serialize(this, UploadJson));
+    }
+
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<long,string> _reviewDelivery = new();
+    internal string? ReviewDeliveryMessage => _lastInstalledUpdate is { } update
+        ? _reviewDelivery.GetValueOrDefault(update.PaperVersion) : null;
+
+    internal void ReviewUploadFinished(long version, string? error)
+    {
+        _reviewDelivery[version] = error is null ? "更正试题的查看记录已由服务器确认。" :
+            "本机已保存查看记录，服务器未确认，请联系考务核对。";
+        NotifyStateChanged();
+    }
 
     private static readonly JsonSerializerOptions UploadJson = JsonDefaults.Create();
 
@@ -108,23 +124,20 @@ public sealed partial class StudentExamRuntime
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var installed = _lastInstalledUpdate;
-        if (localState is null || _localKey is null || installed is null) return null;
+        if (localState is null || _localKey is null || installed is null || _answerContext is not { } context) return null;
         if (installed.PaperVersion != expectedVersion || !IsPaperVersionReady(expectedVersion))
             return StoreWriteResult.Fail("待复核版本或授权已变化，请查看当前试题后重新确认。");
         try
         {
-            var result = await localState.SavePaperUpdateReviewAsync(_localKey,
-                new(expectedVersion, installed.ReceivedAt, installed.InstalledAt, DateTimeOffset.UtcNow), ct).ConfigureAwait(false);
+            var delivery = new ReviewConfirmationPayload(expectedVersion, RequestIds.New(), context.ParticipationId,
+                context.DeviceId, context.EntryVersion, context.AuthorizationVersion);
+            var result = await localState.QueuePaperReviewAsync(_localKey,
+                new(expectedVersion, installed.ReceivedAt, installed.InstalledAt, DateTimeOffset.UtcNow) { Delivery = delivery },
+                delivery.ToUpload(), ct).ConfigureAwait(false);
             if (result.Succeeded)
             {
                 _confirmedReviewVersions.TryAdd(expectedVersion, 0);
-                // 服务端闭环：复核确认同时进入发件箱，由同步回合上报服务器；
-                // 入队失败不撤销本地确认，下一轮确认或重试时按版本幂等补报。
-                var upload = await localState.EnqueueUploadAsync(_localKey, new PendingUploadRecord(
-                    $"review:{expectedVersion}", "review",
-                    JsonSerializer.Serialize(new ReviewConfirmationPayload(expectedVersion, RequestIds.New()), UploadJson)), ct).ConfigureAwait(false);
-                if (!upload.Succeeded)
-                    _localStateError = $"复核确认已保存，上报记录暂未入队：{upload.Error}";
+                _reviewDelivery.TryAdd(expectedVersion, "本机已保存查看记录，等待服务器确认。");
             }
             else _localStateError = $"复核确认保存失败：{result.Error}";
             NotifyStateChanged();

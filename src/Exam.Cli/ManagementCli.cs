@@ -43,7 +43,7 @@ public static class ManagementCli
                     throw new ArgumentException("管理登录和退出不接受请求文件或请求编号。");
                 return await LoginAsync(command, uri, serverId, nodeId, output, errors, token);
             }
-            var reads = command is "status" or "ha-status" or "ha-local-status" or "configuration" or "logs" or "runtime-logs" or "operation" or "backup-info";
+            var reads = command is "status" or "ha-status" or "ha-local-status" or "configuration" or "logs" or "runtime-logs" or "operation" or "backup-info" or "backup-verify";
             var writes = command is "start" or "stop" or "checks" or "configure" or "backup" or "restore" or "takeover" or "emergency" or "rebuild" or "reprotect";
             if (!reads && !writes && command != "cancel" || !writes && inputPath is not null || writes && (inputPath is null || requestId is not null) ||
                 (command is "operation" or "cancel") != (requestId is not null) ||

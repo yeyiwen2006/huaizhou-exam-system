@@ -69,6 +69,9 @@ public sealed class LocalManagementClient : IDisposable
     public Task<ManagementClientResponse<ServiceConfiguration>> GetConfigurationAsync(CancellationToken token = default) =>
         SendAsync<ServiceConfiguration>(HttpMethod.Get, "service/configuration", null, token);
 
+    public Task<ManagementClientResponse<IReadOnlyList<StartupCheckResult>>> VerifySelectedBackupAsync(CancellationToken token = default) =>
+        SendAsync<IReadOnlyList<StartupCheckResult>>(HttpMethod.Get, "service/backup-verify", null, token);
+
     public Task<ManagementClientResponse<BackupInfo>> GetBackupInfoAsync(string sourceDirectory, CancellationToken token = default)
     {
         if (string.IsNullOrWhiteSpace(sourceDirectory)) throw new ArgumentException("请填写服务器上的备份来源目录。");

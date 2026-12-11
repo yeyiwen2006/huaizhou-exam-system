@@ -57,6 +57,9 @@
                 <controls:Banner x:Name="EntryBanner"
                                 Level="Danger"
                                 Margin="0,16,0,0" />
+                <controls:Banner Message="{Binding SubmissionRecoveryStatus, Mode=OneWay}"
+                                 IsOpen="{Binding HasSubmissionRecoveryStatus, Mode=OneWay}"
+                                 Level="Info" Margin="0,8,0,0" />
 
                 <DockPanel Margin="0,24,0,0">
                     <Button DockPanel.Dock="Right"

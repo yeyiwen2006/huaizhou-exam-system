@@ -18,7 +18,9 @@
   -CaCertificatePath C:/SyntheticExam/public-ca.cer -MaxSlotWalKeepSizeMB 8192
 ```
 
-部署人员审阅片段后并入独立受保护 PostgreSQL 配置，保持 `fsync`/`full_page_writes`、TLS 和本机持久确认要求；synchronous_commit=local，synchronous_standby_names 为空；业务主备管理的独立持久确认仍然生效。生成的 `pg_hba` 只允许给定备用 IP 使用专用复制账户，不含口令，不代替业务/监测账户规则。Windows SCM 绑定按照 [主备管理契约](../high-availability-management.md) 的 `BuildPostgresServiceCommand` 和 [恢复边界](../backup-and-failover-runbook.md) 的 `BuildServiceCommand` 生成值登记；不要用通用 `pg_ctl register` 命令猜测这些受控参数。业务及管理宿主分别使用现有 `ExamServer:WindowsServiceName` / `Management:ServiceName` 配置。真实 SCM 注册/权限为部署步骤，本工具不会修改已有服务。
+生成时可用 `-ApplicationUser`、`-DatabaseName` 和 `-ReplicationUser` 指定实际账号与考试库。监听包含节点局域网地址和本机回环。`pg_hba` 片段允许这两台服务器及回环地址使用指定应用账户访问考试库，允许专用复制账号建立物理复制连接，并连接 `postgres` 库做初始化查询。初始化账号需要读取集群标识，管理 SQL 账号需要执行 `pg_promote(boolean,integer)`。按本系统的 `synchronous_standby_names=''` 部署时，无须赋予改写 PostgreSQL 配置的权限。旧配置若仍使用非空同步名，可在维护窗口先改回空值，或显式授权接管账号修改该参数和重新加载配置。
+
+在每台服务器运行 `Exam.Management.exe --print-postgres-service-command`，可从本机部署配置看到正式 PostgreSQL 的受控启动命令，再由管理员登记。正式主备库支持自动或手动启动，隔离恢复使用的独立临时 PostgreSQL 服务仍须手动启动。学校须在服务器的管理地址、业务地址和复制地址之间选对网卡，并完成数据库与 HTTPS 的证书名称配置。
 
 正式主备服务通过 `BuildPostgresServiceCommand` 固定 `archive_mode=on`、空 `archive_library`、受控 `archive_command`、`fsync=on` 和 `full_page_writes=on`。归档命令仅调用预部署工具，不从备份继承；工具和归档目录均须位于数据、资源、重建目录之外。管理配置须给出 `HighAvailability:WalArchiveDirectory` 与 `HighAvailability:WalArchiveScriptsDirectory`。缺目录、缺工具、链接或命令分隔符会阻止生成服务命令，不能退回关闭归档。服务管理的主备检查会返回 `wal-archiving`：主库须有成功回执且没有较新的未解决失败；备库核对固定配置，提升后同样要求归档回执。
 
@@ -26,9 +28,11 @@
 
 Windows PostgreSQL 配置片段按本机原生代码页生成，并在创建输出目录前拒绝不能无损编码的路径；公开 CA 保持 PEM。跨不同代码页主机应分别生成并检查本机配置，不能盲拷文本。备用应用名须与主备管理配置的节点标识一致；初始化、生成片段及状态检测使用同一 `StandbyApplicationName`/`ReplicationSlot`，`pg_basebackup -R` 的自动配置也会保存应用名。
 
-管理配置的 `HighAvailability:WalArchiveTimeoutSeconds` 控制生成服务命令中的归档切换间隔，单位为秒，必须大于零，未配置时保持原来的 60 秒。例如设置为 `1800` 可用于接受较长归档等待时间的环境；按环境变量注入时使用 `HighAvailability__WalArchiveTimeoutSeconds`。同步复制仍实时传输 WAL，不会等到该间隔结束。提前切换的归档段仍占完整段大小，缩短间隔会增加归档空间占用；延长间隔则会延后未写满段的归档。应按恢复需求选择，并让 PostgreSQL 配置片段与生成的服务参数保持一致。更新现有服务绑定须安排维护窗口，发布代码本身不会改变正在运行的服务。此参数不提供归档自动清理，保留规则仍见下文。
+管理配置 `HighAvailability:WalArchiveTimeoutSeconds` 和配置片段生成器的 `-WalArchiveTimeoutSeconds` 使用相同的秒数，默认 60 秒。若现场接受未满 WAL 段最多约半小时再归档，可把两处均设为 `1800`。按环境变量配置时使用 `HighAvailability__WalArchiveTimeoutSeconds`。同步复制实时传输 WAL。提前切换的归档段仍占完整段大小，缩短间隔会增加归档空间占用，延长间隔则推迟未写满段的归档。现有服务须在维护窗口更新绑定。归档保留与清理见下文。
 
 Windows 归档脚本由 PostgreSQL 服务账户执行。部署时须在该账户下确认脚本执行策略及源、目标目录的读写权限；管理员终端运行成功不能代替服务账户验证。若策略阻止脚本，按部署策略完成脚本签名或服务账户配置，再确认归档成功；归档命令不通过 `ExecutionPolicy Bypass` 绕过策略。
+
+空闲维护只读取已刷盘的 WAL 位置，先前已保存且内容相同的确认记录可复用。前台业务提交、新资源和首次确认仍执行持久写入。规划容量时可用 `段大小 × 每日实际归档段数`。例如一整天都有写入且每分钟切换一个 16 MiB 的段，归档约为 22.5 GiB。每次考试前应在管理状态查看剩余空间、归档失败和复制槽保留量。归档恢复所需的 WAL 要按已验证的备份恢复链保留。
 
 ## 初始化、归档与重建
 

@@ -9,29 +9,52 @@ namespace Exam.Server.Runtime;
 /// <summary>Never promotes a node. A trusted newer active node permanently retires this process's old epoch.
 /// Physical isolation must remain in place until a returning node has been rebuilt from the active server.</summary>
 public sealed class NodeAuthorityGuard(NpgsqlDataSource source, IConfiguration configuration,
-    ServerIdentityOptions identity, HttpClient http, IHostApplicationLifetime lifetime)
+    ServerIdentityOptions identity, HttpClient http, IHostApplicationLifetime lifetime) : BackgroundService
 {
-    private readonly SemaphoreSlim _gate = new(1, 1);
-    private bool _checked;
+    private readonly SemaphoreSlim _initialCheck = new(1, 1);
+    private volatile bool _initialized;
     private volatile bool _retired;
-    private long _nextCheck;
     public bool IsRetired => _retired;
+
+    public override async Task StartAsync(CancellationToken cancellationToken)
+    {
+        if (await CheckAsync(cancellationToken)) await base.StartAsync(cancellationToken);
+    }
+
+    protected override async Task ExecuteAsync(CancellationToken stoppingToken)
+    {
+        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(3));
+        while (await timer.WaitForNextTickAsync(stoppingToken))
+            if (!await ProbeAsync(stoppingToken)) return;
+    }
 
     public async Task<bool> CheckAsync(CancellationToken token)
     {
-        if (_retired) return false;
-        await _gate.WaitAsync(token);
+        if (_initialized || _retired) return !_retired;
+        await _initialCheck.WaitAsync(token);
+        try
+        {
+            if (!_initialized && !_retired)
+            {
+                await ProbeAsync(token);
+                _initialized = true;
+            }
+            return !_retired;
+        }
+        finally { _initialCheck.Release(); }
+    }
+
+    private async Task<bool> ProbeAsync(CancellationToken token)
+    {
         try
         {
             if (_retired) return false;
             var directory = NodeRetirementStore.ResolveDirectory(key => configuration[key], identity.NodeId);
             var retirement = string.IsNullOrWhiteSpace(directory) ? null : new NodeRetirementStore(directory);
-            if (!_checked && NodeRetirementStore.ReadConfigured(key => configuration[key], identity.NodeId) is { } old &&
+            if (!_initialized && NodeRetirementStore.ReadConfigured(key => configuration[key], identity.NodeId) is { } old &&
                 (old.ServerId != identity.ServerId || old.NodeId != identity.NodeId ||
                  old.Epoch >= identity.ServerEpoch || old.ActiveEpoch > identity.ServerEpoch))
                 return Retire();
-            if (_checked && Environment.TickCount64 < _nextCheck) return true;
-            _checked = true; _nextCheck = Environment.TickCount64 + 3000;
             var peerId = configuration["Confirmation:StandbyNodeId"];
             var address = configuration["Confirmation:StandbyHttpsUrl"];
             if (peerId == identity.NodeId || string.IsNullOrWhiteSpace(peerId))
@@ -78,7 +101,6 @@ public sealed class NodeAuthorityGuard(NpgsqlDataSource source, IConfiguration c
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
         catch (Exception) { return Retire(); }
-        finally { _gate.Release(); }
     }
 
     private bool Retire()

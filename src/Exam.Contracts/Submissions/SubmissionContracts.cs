@@ -52,6 +52,12 @@ public sealed record PersistedProgress(
     string? CurrentQuestionId,
     DateTimeOffset LastSyncedAt)
 {
+    public static bool SameAnswerContent(IReadOnlyDictionary<string, AnswerValue> left,
+        IReadOnlyDictionary<string, AnswerValue> right) =>
+        left.Count == right.Count && left.All(item => right.TryGetValue(item.Key, out var other) &&
+            item.Value.Kind == other.Kind && item.Value.OptionIds.Count == other.OptionIds.Count &&
+            item.Value.OptionIds.All(option => other.OptionIds.Contains(option, StringComparer.Ordinal)));
+
     public static IReadOnlyDictionary<string, AnswerValue> FreezeAnswers(
         IReadOnlyDictionary<string, AnswerValue> answers) =>
         new ReadOnlyDictionary<string, AnswerValue>(answers.ToDictionary(
@@ -70,7 +76,12 @@ public sealed record SubmitFinalAnswersRequest(
     string DeviceId,
     long AuthorizationVersion,
     long PaperVersion,
-    IReadOnlyDictionary<string, AnswerValue> FrozenAnswers);
+    IReadOnlyDictionary<string, AnswerValue> FrozenAnswers)
+{
+    // Clients built before versioned final submissions omit this field.
+    public long? AnswerVersion { get; init; }
+    public bool ReconcileReceipt { get; init; }
+}
 
 public sealed record SubmissionReceipt(
     string ReceiptId,
@@ -80,7 +91,11 @@ public sealed record SubmissionReceipt(
     string ParticipationId,
     DateTimeOffset ReceivedAt,
     long PaperVersion,
-    long GradingVersion);
+    long GradingVersion)
+{
+    // Only a versioned POST comparing the frozen contents supplies this acknowledgement.
+    public long? MatchedAnswerVersion { get; init; }
+}
 
 public sealed record FinalSubmission(
     string SubmissionId,
@@ -92,7 +107,10 @@ public sealed record FinalSubmission(
     long PaperVersion,
     IReadOnlyDictionary<string, AnswerValue> FrozenAnswers,
     DateTimeOffset ReceivedAt,
-    SubmissionReceipt Receipt);
+    SubmissionReceipt Receipt)
+{
+    public long? AnswerVersion { get; init; }
+}
 
 public sealed record CollectionCompletedNotification(
     string EventId,

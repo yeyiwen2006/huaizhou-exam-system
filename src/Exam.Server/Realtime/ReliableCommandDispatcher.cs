@@ -16,15 +16,29 @@ public sealed class ReliableCommandDispatcher(
     RealtimeDispatchOptions options,
     IHubContext<ExamEventHub> hub,
     ILogger<ReliableCommandDispatcher> logger,
-    Exam.Application.HighAvailability.IBusinessConfirmation? confirmation = null) : BackgroundService
+    Exam.Application.HighAvailability.IBusinessConfirmation? confirmation = null,
+    PostgresDispatchCandidates? candidates = null) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
         while (await timer.WaitForNextTickAsync(stoppingToken))
         {
+            var connected = connections.Snapshot();
+            if (candidates is not null)
+            {
+                try
+                {
+                    connected = await candidates.FindAsync(connected, commands.GetServerTime().ServerTime, stoppingToken);
+                }
+                catch (Exception error) when (!stoppingToken.IsCancellationRequested)
+                {
+                    logger.LogWarning(error, "读取待投递指令失败，将在下一轮重试。");
+                    continue;
+                }
+            }
             await Parallel.ForEachAsync(
-                connections.Snapshot(),
+                connected,
                 new ParallelOptions
                 {
                     MaxDegreeOfParallelism = options.MaxConcurrentDispatches,

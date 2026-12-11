@@ -76,6 +76,8 @@ public static class PostgresRuntimeRegistration
         services.AddHostedService<BusinessRecoveryWorker>();
         services.AddSingleton(provider => new NodeAuthorityGuard(dataSource, configuration, identity,
             provider.GetRequiredService<HttpClient>(), provider.GetRequiredService<IHostApplicationLifetime>()));
+        if (!allowUninitializedFailoverState)
+            services.AddHostedService(provider => provider.GetRequiredService<NodeAuthorityGuard>());
         services.AddSingleton(provider => new ActiveNodeGuard(dataSource, identity, allowUninitializedFailoverState,
             allowUninitializedFailoverState ? null : provider.GetRequiredService<NodeAuthorityGuard>()));
         services.AddSingleton<PostgresFailoverStateStore>();
@@ -239,6 +241,7 @@ public static class PostgresRuntimeRegistration
         services.AddSingleton(new RealtimeDispatchOptions(maxConnections, maxConcurrentDispatches));
         services.AddSingleton<RealtimeDeviceAuthorizer>();
         services.AddSingleton<RealtimeConnectionRegistry>();
+        services.AddSingleton<PostgresDispatchCandidates>();
         services.AddSingleton<ReliableCommandDispatcher>();
         services.AddHostedService<RecoveryGatedWorker<ReliableCommandDispatcher>>();
         return dataSource;

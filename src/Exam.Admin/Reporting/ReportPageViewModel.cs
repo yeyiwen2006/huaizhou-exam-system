@@ -129,7 +129,11 @@ public sealed partial class ReportPageViewModel : BindableBase, IDisposable
                 refresh = !_busy && _snapshot is null && _autoLoad && status.State == ReportState.Ready;
             }
         }
-        catch (OperationCanceledException) { if (generation == _generation) Reset("状态查询已超时或取消，旧报表已隐藏。"); }
+        // A polling timeout says nothing about the export on its independently validated snapshot.
+        catch (OperationCanceledException) { if (generation == _generation && !_busy) Reset("状态查询已超时或取消，旧报表已隐藏。"); }
+        catch (AdminApiException error) when (_busy && (error.StatusCode is System.Net.HttpStatusCode.ServiceUnavailable or
+            System.Net.HttpStatusCode.GatewayTimeout)) { }
+        catch (System.Net.Http.HttpRequestException) when (_busy) { }
         catch (Exception) { if (generation == _generation) Reset("连接或授权失效，旧报表已隐藏。"); }
         finally { _polling = false; }
         if (refresh && generation == _generation) await RefreshAsync();

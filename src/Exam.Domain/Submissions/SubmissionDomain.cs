@@ -205,11 +205,19 @@ public static class SubmissionPolicy
             string.IsNullOrWhiteSpace(request.DeviceId) ||
             request.EntryVersion < 1 ||
             request.AuthorizationVersion < 1 ||
-            request.PaperVersion < 1)
+            request.PaperVersion < 1 || request.AnswerVersion is < 1 ||
+            request.ReconcileReceipt && request.AnswerVersion is null)
         {
             return "交卷请求的标识或版本无效。";
         }
 
         return ValidateAnswers(request.FrozenAnswers);
     }
+
+    public static bool ConflictsWithProgress(SubmitFinalAnswersRequest request, PersistedProgress? progress) =>
+        progress is not null && progress.EntryVersion == request.EntryVersion &&
+        (request.AnswerVersion is { } version
+            ? version < progress.AnswerVersion || version == progress.AnswerVersion &&
+                !PersistedProgress.SameAnswerContent(progress.Answers, request.FrozenAnswers)
+            : !PersistedProgress.SameAnswerContent(progress.Answers, request.FrozenAnswers));
 }

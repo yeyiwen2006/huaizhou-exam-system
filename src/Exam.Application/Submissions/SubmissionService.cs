@@ -163,7 +163,9 @@ public sealed class SubmissionService : IDisposable
             {
                 return SubmissionOperationResult<SubmissionReceipt>.Failure(
                     SubmissionErrorCode.VersionConflict,
-                    "提交的试卷版本高于服务器当前有效版本。");
+                    request.AnswerVersion is null
+                        ? "旧客户端未提供答案版本，固定答卷与服务器进度或试卷版本不同。请保留本机原件并联系考务核对。"
+                        : "固定答卷的答案进度或试卷版本与服务器不一致，原答卷已保留。");
             }
 
             if (result.Status == SubmissionPersistenceStatus.InvalidState)
@@ -180,6 +182,17 @@ public sealed class SubmissionService : IDisposable
                     "未找到参加考试记录。");
             }
 
+            // A recovered client may attach a receipt to its frozen answers only if the
+            // stored submission with that ID represents those exact answers and authorization.
+            if (request.AnswerVersion.HasValue && result.Submission.SubmissionId == request.SubmissionId &&
+                (result.Submission.ParticipationId != request.ParticipationId || result.Submission.DeviceId != request.DeviceId ||
+                 result.Submission.AuthorizationVersion != request.AuthorizationVersion ||
+                 result.Submission.PaperVersion != request.PaperVersion ||
+                  result.Submission.AnswerVersion is { } originalVersion && originalVersion != request.AnswerVersion ||
+                  !PersistedProgress.SameAnswerContent(result.Submission.FrozenAnswers, request.FrozenAnswers)))
+                return SubmissionOperationResult<SubmissionReceipt>.Failure(SubmissionErrorCode.SubmissionIdConflict,
+                    "已保存的同编号答卷与本机固定内容或授权不一致，请联系考务人员核对。");
+
             // Replaying after a lost response also reaches this idempotent queue operation, which
             // repairs a crash between answer persistence and task publication without duplication.
             await _gradingQueue.EnqueueOnceAsync(
@@ -188,7 +201,9 @@ public sealed class SubmissionService : IDisposable
                 cancellationToken);
 
             return SubmissionOperationResult<SubmissionReceipt>.Success(
-                result.Submission.Receipt,
+                request.AnswerVersion.HasValue && result.Submission.SubmissionId == request.SubmissionId
+                    ? result.Submission.Receipt with { MatchedAnswerVersion = request.AnswerVersion }
+                    : result.Submission.Receipt,
                 result.Status is SubmissionPersistenceStatus.RequestReplay or
                     SubmissionPersistenceStatus.ExistingSubmission,
                 result.Status == SubmissionPersistenceStatus.Saved

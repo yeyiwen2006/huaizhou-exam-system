@@ -79,6 +79,7 @@
 | HighAvailability:Nodes:&lt;node&gt;:ReplicationConnectionString | 重建基础备份和后续流复制使用的受保护连接；配置专用复制账号时须填写。主机和端口必须与该节点的管理数据库连接相同，账号须具备 REPLICATION 权限并获 pg_hba.conf 允许。未配置时兼容使用该节点的 ConnectionString，此时其账号也须允许物理复制。此字段包含凭据，不能导出到考务连接文件 |
 | 同节点 ResourcesDirectory、CertificateThumbprint、ConfirmationDirectory | 各自节点的资源、证书及独立确认根；远端资源通过 HTTPS 读取，不要求共享本地盘符 |
 | 同节点 BusinessHttpsUrl | 正常 TLS 校验的 HTTPS 根地址，不含用户信息、路径或查询 |
+| 同节点 BusinessHttpsCertificateThumbprint、ManagementHttpsCertificateThumbprint | 管理服务验证对端业务和管理 HTTPS 时可分别固定其 TLS 证书指纹。分证书部署并已配置信任链及域名时可留空。原配置中题包和 HTTPS 共用证书的节点仍能按原指纹连接 |
 | HighAvailability:SelectionPath | 受保护部署选择，管理可写、业务可读；未配置时位于 Management:OperationDirectory |
 | HighAvailability:RebuildRoot | 独立非根暂存目录，不与数据库或资源目录互相包含 |
 | HighAvailability:PostgresDataDirectory、PostgresConfigurationPath、PostgresServiceName | 固定本机数据目录、数据目录外受保护配置、受控 PostgreSQL 服务 |

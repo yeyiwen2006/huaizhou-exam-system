@@ -41,7 +41,7 @@ public sealed record ManagementAuditEntry(string RequestId, ManagementOperationK
     [property: JsonIgnore(Condition = JsonIgnoreCondition.WhenWritingDefault)] bool FailoverContinuationPending = false);
 
 public sealed record ProtectedRuntimeLogEntry(DateTimeOffset Timestamp, string Source, string Level,
-    string Category, int EventId);
+    string Category, int EventId, string? Cause = null, string? SqlState = null, string? RequestId = null);
 
 public sealed record ManagementOperation(
     string RequestId, string ServerId, string NodeId, string ActorId,

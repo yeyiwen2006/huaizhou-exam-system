@@ -34,6 +34,9 @@ public sealed class ManagementRuntime(
     public bool SupportsAdvancedOperations { get; } = supportsAdvancedOperations;
     public Action<ManagementOperation, Exception>? RecordFailure { get; init; }
     public IStartupReadinessProbe? StatusInspection { get; init; }
+    public Func<CancellationToken, Task<IReadOnlyList<StartupCheckResult>>>? BackupInspection { get; init; }
+    public Task<IReadOnlyList<StartupCheckResult>> VerifySelectedBackupAsync(CancellationToken token) =>
+        BackupInspection?.Invoke(token) ?? throw new InvalidOperationException("管理服务未配置备份核验。");
     public Func<ServiceConfiguration, CancellationToken, Task<bool>>? ObserveStandbyReady { get; init; }
     public Func<CancellationToken, Task<BackupMaintenanceStatus?>>? ReadAutomaticBackupStatus { get; init; }
     public async Task<BackupInfo> GetBackupInfoAsync(string sourceDirectory, CancellationToken token)
@@ -113,6 +116,9 @@ public sealed class ManagementRuntime(
             return observeRecoveryActivation is null ? null : await observeRecoveryActivation(operation, token);
         if (operation.Kind == ManagementOperationKind.Stop && process.Status == BusinessServiceStatus.Stopped)
             return operation with { Phase = ManagementOperationPhase.Completed, Error = null, Status = await GetStatusAsync(token) };
+        if (operation.Kind == ManagementOperationKind.Start && process.Status == BusinessServiceStatus.Stopped ||
+            operation.Kind == ManagementOperationKind.Stop && process.Status == BusinessServiceStatus.Running)
+            return SettledWithoutRequestedState(operation, "服务控制器已确认进程处于相反的稳定状态。");
         if (operation.Kind == ManagementOperationKind.Configure && operation.RequestJson is not null && process.Status == BusinessServiceStatus.Stopped)
         {
             var original = JsonSerializer.Deserialize<ManagementConfigurationRequest>(operation.RequestJson, JsonDefaults.Create());
@@ -121,6 +127,8 @@ public sealed class ManagementRuntime(
             var configuration = await GetConfigurationAsync(token);
             if (configuration == original.Configuration with { Version = original.ExpectedVersion + 1 })
                 return operation with { Phase = ManagementOperationPhase.Completed, Error = null, Configuration = configuration };
+            if (configuration.Version == original.ExpectedVersion)
+                return SettledWithoutRequestedState(operation, "持久配置仍为原请求预期的旧版本。");
         }
         if (operation.Kind == ManagementOperationKind.Start && process.Status == BusinessServiceStatus.Running && observeBusinessReady is not null)
         {
@@ -157,6 +165,10 @@ public sealed class ManagementRuntime(
         // Recovery readiness cannot be inferred from the original database or a completed staging marker.
         return null;
     }
+
+    private static ManagementOperation SettledWithoutRequestedState(ManagementOperation operation, string evidence) =>
+        operation with { Phase = ManagementOperationPhase.Failed,
+            Error = new ApiError(ErrorCodes.ServiceRecovering, evidence + " 本次请求已结束，可以重新发起。", Retryable: true) };
 
     public async Task<ManagementStatus> GetStatusAsync(CancellationToken cancellationToken)
     {

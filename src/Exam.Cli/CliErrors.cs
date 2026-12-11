@@ -118,9 +118,14 @@ internal static partial class ExamCli
         try
         {
             using var body = JsonDocument.Parse(errors.Lines.ToString());
-            if (body.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object &&
+            if (body.RootElement.ValueKind == JsonValueKind.Object && body.RootElement.TryGetProperty("error", out var error) && error.ValueKind == JsonValueKind.Object &&
                 error.TryGetProperty("code", out var field) && field.ValueKind == JsonValueKind.String &&
                 contractCodes.Contains(field.GetString(), StringComparer.Ordinal)) code = field.GetString()!;
+            else if (arguments.FirstOrDefault() == "health" && body.RootElement.ValueKind == JsonValueKind.Object &&
+                body.RootElement.TryGetProperty("status", out var state) && state.ValueKind == JsonValueKind.String &&
+                state.GetString() == "recovering" && body.RootElement.TryGetProperty("reason", out var reason) &&
+                reason.ValueKind == JsonValueKind.String)
+                (code, message) = HealthDiagnostic(reason.GetString());
         }
         catch (JsonException) { }
         original.WriteLine(json
@@ -128,6 +133,24 @@ internal static partial class ExamCli
             : $"{code}: {message}");
         return exit;
     }
+
+    private static (string Code, string Message) HealthDiagnostic(string? reason) => reason switch
+    {
+        "服务身份配置不完整。" => ("SERVER_IDENTITY_INCOMPLETE", "请核对业务服务的服务器标识、节点和服务代次。"),
+        "启动恢复核对尚未通过。" => ("STARTUP_RECOVERY_PENDING", "启动恢复核对尚未通过，请查询 management checks 和 runtime-logs。"),
+        "当前权威保护状态不满足本机服务配置。" => ("PROTECTION_MISMATCH", "当前保护状态与本机服务配置不一致，请查询 management ha-local-status。"),
+        "当前进程的服务代次与权威状态不一致。" => (ErrorCodes.StaleServerEpoch, "当前进程的服务代次与权威状态不一致。"),
+        "当前节点不是权威活动节点。" or "当前 PostgreSQL 处于备库或只读状态。" or
+            "本机旧代次已隔离，须从当前活动服务器补齐后作为备机加入。" => (ErrorCodes.NotActiveServer, "当前节点未对外提供写入，请查询活动主机。"),
+        "PostgreSQL 不可用或连接等待超时，请检查数据库服务和受保护配置。" or "服务器存储暂不可用，请稍后重试并联系考务人员。" or
+            "PostgreSQL 连接容量状态检测未完成，数据库不可用或连接等待超时。" => ("DATABASE_UNAVAILABLE", "PostgreSQL 不可用或连接超时，请检查数据库服务与连接配置。"),
+        "无法读取 PostgreSQL 连接容量。" or "PostgreSQL 返回的连接容量参数无效。" or
+            "PostgreSQL 实际 max_connections 或保留连接数与部署预算不一致，请核对配置后重新状态检测。" or
+            "当前 PostgreSQL 连接上限不能容纳全部业务进程、其他连接和运维余量。" => ("DATABASE_CAPACITY", "请核对 PostgreSQL 连接上限、保留连接数与部署预算。"),
+        not null when reason.StartsWith("数据库迁移未完成", StringComparison.Ordinal) || reason == "主备状态表尚未迁移。" =>
+            ("DATABASE_MIGRATION_PENDING", "数据库迁移未完成，请检查迁移记录。"),
+        _ => (ErrorCodes.ServiceRecovering, "业务尚未就绪，请查询 management status 和受保护运行日志。")
+    };
 
     private static void WriteSuccessDiagnostic(string message)
     {

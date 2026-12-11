@@ -16,4 +16,6 @@ internal static class SubmissionReceiptValidation
 public interface ISubmissionReceiptStore
 {
     Task<StoreWriteResult> SaveSubmissionReceiptAsync(LocalStateKey key, SubmissionReceipt receipt, CancellationToken ct = default);
+    Task<StoreWriteResult> SaveSubmissionReceiptAsync(LocalStateKey key, SubmissionReceipt receipt, long serverEpoch,
+        CancellationToken ct = default) => SaveSubmissionReceiptAsync(key, receipt with { MatchedAnswerVersion = null }, ct);
 }

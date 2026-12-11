@@ -66,9 +66,14 @@ public static class AdministrationEndpoints
             await Rule(context,configuration,context.TraceIdentifier,()=>service.HistoryAsync(clientNumber,ct)))
             .WithMetadata(new ReadOnlyObservation());
 
-        api.MapGet("/exams/{examId}/monitoring", async (string examId, [FromQuery] string? roomGroupId, [FromQuery] string? query, [FromServices] PostgresMonitoringService service,
+        api.MapGet("/exams/{examId}/monitoring", async (string examId, [FromQuery] string? roomGroupId, [FromQuery] string? query, [FromQuery] bool? compact, [FromServices] PostgresMonitoringService service,
                 HttpContext context, IConfiguration configuration, CancellationToken ct) =>
-            await Rule(context,configuration,context.TraceIdentifier,()=>service.GetAsync(examId,roomGroupId,query,ct)))
+            await Rule(context,configuration,context.TraceIdentifier,()=>service.GetAsync(examId,roomGroupId,query,ct,compact == true)))
+            .WithMetadata(new ReadOnlyObservation());
+
+        api.MapGet("/exams/{examId}/monitoring/{participationId}/answers", async (string examId, string participationId,
+                [FromServices] PostgresMonitoringService service, HttpContext context, IConfiguration configuration, CancellationToken ct) =>
+            await Rule(context,configuration,context.TraceIdentifier,()=>service.GetAnswersAsync(examId,participationId,ct)))
             .WithMetadata(new ReadOnlyObservation());
 
         api.MapGet("/exams/{examId}/uncollected", async (string examId, [FromServices] PostgresMonitoringService service,

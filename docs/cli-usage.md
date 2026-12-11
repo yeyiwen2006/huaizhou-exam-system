@@ -60,7 +60,7 @@ $env:EXAM_NODE_ID = $connection.peerNodeId
 & $cli management ha-status --error-format json
 ```
 
-`ha-local-status` 只检查当前目标节点，适合另一台失联时排查本机数据库、资源与角色。`ha-status` 检查整体主备保护状态。`status` 的 `processStatus` 与 `readiness` 分别表示进程状态和业务就绪状态，自动备份及磁盘信息在 `automaticBackup`。`logs` 返回最近 50 条操作记录，`runtime-logs` 返回最近 50 条限定运行事件，包含时间、来源、组件与事件编号。
+`ha-local-status` 检查当前节点的数据库、资源和角色，`ha-status` 检查整体主备保护状态。`status` 的 `processStatus` 与 `readiness` 分别表示进程状态和业务就绪状态，自动备份与磁盘信息在 `automaticBackup`。`logs` 返回最近 50 条操作记录。`runtime-logs` 返回最近 50 条限定运行事件，其中 `cause` 可区分数据库连接、TLS、Windows 服务、访问权限和磁盘故障。有 PostgreSQL 错误码时查看 `sqlState`，使用 GUID 发起的管理请求还可以用 `requestId` 对应操作。`health --error-format json` 在业务未就绪时返回固定的故障类别和处理提示，`management backup-verify` 单独检查服务器选定的历史备份。
 
 管理连接参数也可逐次写在命令后面，例如 `--management-url https://manage.example.invalid:9443/ --server-id 部署服务器标识 --node-id 部署节点标识`。地址与身份必须来自部署文件，跨设备时 `localhost` 指的是考务电脑自身。
 

@@ -180,7 +180,7 @@ public sealed class ServiceManagementService
                 _lastError = "启动检查未完成，须检查受保护的本机诊断记录。";
                 throw new DomainRuleException(
                     ErrorCodes.ServiceRecovering,
-                    "启动检查未完成，业务写入保持关闭。", retryable: true);
+                    "启动检查未完成，业务写入保持关闭。", retryable: true, innerException: ex);
             }
             if (_checks.Count == 0)
             {
@@ -222,11 +222,11 @@ public sealed class ServiceManagementService
                 _lastError = "启动已取消，须核对实际业务宿主状态。";
                 throw;
             }
-            catch (Exception)
+            catch (Exception error)
             {
                 _status = BusinessServiceStatus.Faulted;
                 _lastError = "业务服务启动失败，须检查受保护的本机诊断记录。";
-                throw new DomainRuleException(ErrorCodes.PersistenceFailed, "业务服务启动失败，管理入口仍保持可用。", retryable: true);
+                throw new DomainRuleException(ErrorCodes.PersistenceFailed, "业务服务启动失败，管理入口仍保持可用。", retryable: true, innerException: error);
             }
         }
         finally
@@ -271,11 +271,11 @@ public sealed class ServiceManagementService
                 _lastError = "停止已取消，须核对实际业务宿主状态。";
                 throw;
             }
-            catch (Exception)
+            catch (Exception error)
             {
                 _status = BusinessServiceStatus.Faulted;
                 _lastError = "业务服务停止失败，须检查实际进程及受保护的本机诊断记录。";
-                throw new DomainRuleException(ErrorCodes.PersistenceFailed, "业务服务停止失败，须检查实际进程状态。", retryable: true);
+                throw new DomainRuleException(ErrorCodes.PersistenceFailed, "业务服务停止失败，须检查实际进程状态。", retryable: true, innerException: error);
             }
         }
         finally
@@ -376,11 +376,11 @@ public sealed class ServiceManagementService
                 _lastError = error.Message;
                 throw;
             }
-            catch (Exception)
+            catch (Exception error)
             {
                 _status = BusinessServiceStatus.Faulted;
                 _lastError = "恢复未完成，须核对暂存数据和实际宿主状态，不得自动启动。";
-                throw new DomainRuleException(ErrorCodes.PersistenceFailed, _lastError, retryable: true);
+                throw new DomainRuleException(ErrorCodes.PersistenceFailed, _lastError, retryable: true, innerException: error);
             }
         }
         finally

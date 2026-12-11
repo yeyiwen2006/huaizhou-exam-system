@@ -20,6 +20,7 @@ public sealed record FailoverNodeDeployment(string NodeId, string ConnectionStri
     string CertificateThumbprint, string ConfirmationDirectory, string BusinessHttpsUrl)
 {
     public string? ReplicationConnectionString { get; init; }
+    internal string TimelineConnection => ReplicationConnectionString ?? ConnectionString;
 }
 
 public sealed record HighAvailabilityManagementOptions(string ServerId, string LocalNodeId,
@@ -83,7 +84,7 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform : IHighAv
         _postgres = postgres ?? new WindowsServiceBusinessHost(options.PostgresServiceName, timeout: TimeSpan.FromMinutes(2));
         _verifyDeployment = verifyDeployment ?? (() =>
         {
-            if (new ScmWindowsServiceControl().GetBinaryPath(options.PostgresServiceName) != BuildPostgresServiceCommand(options))
+            if (new ScmWindowsServiceControl().GetBinaryPath(options.PostgresServiceName, allowAutomatic: true) != BuildPostgresServiceCommand(options))
                 throw new IOException("SCM 数据库服务的实际启动命令与受控数据目录不一致，禁止重建。");
         });
         localCertificate ??= new ServerCertificateSource(Local.CertificateThumbprint);
@@ -393,7 +394,7 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform : IHighAv
             throw new IOException("双节点资源未覆盖最新确认。");
         var source = StateSource(standby);
         await PostgresStandbyConfirmation.VerifyPositionAsync(source, head.Record, standby.NodeId, token,
-            standby.ConnectionString, _options.PostgresBinDirectory);
+            standby.TimelineConnection, _options.PostgresBinDirectory);
         var active = StateSource(primary);
         await using var sync = active.CreateCommand("SELECT count(*) FROM pg_stat_replication WHERE application_name=$1 AND state='streaming'");
         sync.Parameters.AddWithValue(standby.NodeId);
@@ -415,7 +416,17 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform : IHighAv
             var head = RequireTakeoverHead(before);
             await using var source = ManagementProbeConnection.Create(Local.ConnectionString, 5);
             await PostgresStandbyConfirmation.VerifyPositionAsync(source, head.Record, Local.NodeId, token,
-                Local.ConnectionString, _options.PostgresBinDirectory);
+                Local.TimelineConnection, _options.PostgresBinDirectory, isolatedTakeover: true);
+            await using var privilege = source.CreateCommand("""
+                SELECT has_function_privilege('pg_catalog.pg_promote(boolean,integer)', 'EXECUTE')
+                   AND (current_setting('synchronous_standby_names') = '' OR
+                       (has_parameter_privilege('synchronous_standby_names', 'ALTER SYSTEM')
+                        AND has_function_privilege('pg_catalog.pg_reload_conf()', 'EXECUTE')))
+                """);
+            if (await privilege.ExecuteScalarAsync(token) is not true)
+                throw new IOException("数据库管理账号缺少接管所需的提升或同步参数权限，尚未停止备机监听。");
+            await VerifiedTimelineContinuation.VerifyIdentityAsync(source, head.Record.SystemIdentifier,
+                Local.TimelineConnection, _options.PostgresBinDirectory, token);
             resourcesDigest = _localResourceDigest.Read();
             if (resourcesDigest != head.Record.ResourcesDigest)
                 throw new IOException("本机资源未覆盖最新已确认边界。");
@@ -620,10 +631,10 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform : IHighAv
                 throw new IOException("提升后的实际数据库未覆盖最新持久确认边界。");
         }
         _ = await VerifiedTimelineContinuation.ReadAsync(source, head.Record, timeline,
-            Local.ConnectionString, _options.PostgresBinDirectory, token);
+            Local.TimelineConnection, _options.PostgresBinDirectory, token);
         if (head.Record.Timeline != plan.Timeline)
             _ = await VerifiedTimelineContinuation.ReadAsync(source, head.Record with { Timeline = plan.Timeline }, timeline,
-                Local.ConnectionString, _options.PostgresBinDirectory, token);
+                Local.TimelineConnection, _options.PostgresBinDirectory, token);
     }
 
     private async Task PublishAsync(FailoverExecutionPlan plan, CancellationToken token)
@@ -653,9 +664,15 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform : IHighAv
             throw new IOException("接管准备后的确认资源或数据库身份已变化；尚未提升，请取消原请求后重新发起接管。");
         await using var source = ManagementProbeConnection.Create(Local.ConnectionString, 70);
         await PostgresStandbyConfirmation.VerifyPositionAsync(source, head.Record, Local.NodeId, token,
-            Local.ConnectionString, _options.PostgresBinDirectory);
+            Local.TimelineConnection, _options.PostgresBinDirectory, isolatedTakeover: true);
         await using var connection = await source.OpenConnectionAsync(token);
-        await using var check = new NpgsqlCommand("SELECT pg_is_in_recovery() AND NOT pg_is_wal_replay_paused() AND pg_last_wal_receive_lsn() IS NOT NULL AND pg_last_wal_replay_lsn() >= pg_last_wal_receive_lsn()", connection);
+        // A restarted isolated standby may never have streamed in this process. Its replay
+        // already covers the durable head above. PostgreSQL drains available local WAL on promotion.
+        await using var check = new NpgsqlCommand("""
+            SELECT pg_is_in_recovery() AND NOT pg_is_wal_replay_paused()
+               AND pg_last_wal_replay_lsn() >= COALESCE(pg_last_wal_receive_lsn(), $1::pg_lsn)
+            """, connection);
+        check.Parameters.AddWithValue(head.Record.FlushLsn);
         if ((bool)(await check.ExecuteScalarAsync(token) ?? false) is false) throw new IOException("提升前备库尚未完成实际重放。");
         await using var promote = new NpgsqlCommand("SELECT pg_promote(true,60)", connection) { CommandTimeout = 65 };
         if ((bool)(await promote.ExecuteScalarAsync(token) ?? false) is false) throw new IOException("备用库未在限定时间完成提升。");
@@ -668,6 +685,8 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform : IHighAv
             throw new IOException("同步复制应用名须使用部署提供的 ASCII 节点标识。");
         var setting = "";
         await using var source = ManagementProbeConnection.Create(_options.Nodes[plan.After.ActiveNodeId].ConnectionString, 10);
+        await using var current = source.CreateCommand("SHOW synchronous_standby_names");
+        if ((string?)await current.ExecuteScalarAsync(token) == setting) return;
         await using var format = source.CreateCommand("SELECT format('ALTER SYSTEM SET synchronous_standby_names = %L', $1)");
         format.Parameters.AddWithValue(setting);
         var statement = (string)(await format.ExecuteScalarAsync(token) ?? throw new IOException("复制配置语句未生成。"));
@@ -703,7 +722,7 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform : IHighAv
         await using var source = ManagementProbeConnection.Create(primary.ConnectionString, 10);
         using var confirmation = new PostgresBusinessConfirmation(source, Confirmation(primary, plan.After.ServerEpoch), _options.ServerId,
             primary.NodeId, standby.NodeId, plan.After.ServerEpoch, primary.ResourcesDirectory, peer,
-            primary.ConnectionString, _options.PostgresBinDirectory);
+            primary.TimelineConnection, _options.PostgresBinDirectory);
         var head = await confirmation.ConfirmReplicationAsync(token);
         // Use this exchange's durable ACK. Concurrent business writes may have already
         // advanced the shared head while the peer was confirming this boundary.
@@ -750,7 +769,11 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform : IHighAv
         foreach (var path in new[] { options.PostgresBinDirectory, options.PostgresDataDirectory, options.PostgresConfigurationPath })
         { if (path.IndexOfAny(['\"', '\r', '\n']) >= 0) throw new IOException("服务部署路径含无效字符。"); PathBoundary.RejectExistingReparsePoints(Path.GetDirectoryName(path)!, path); }
         var settings = new NpgsqlConnectionStringBuilder(options.Nodes[options.LocalNodeId].ConnectionString);
-        if (settings.Host is not ("127.0.0.1" or "::1" or "localhost") || settings.Port is < 1 or > 65535)
+        var localHost = string.Equals(settings.Host, "localhost", StringComparison.OrdinalIgnoreCase) ||
+            System.Net.IPAddress.TryParse(settings.Host, out var address) && (System.Net.IPAddress.IsLoopback(address) ||
+                System.Net.NetworkInformation.NetworkInterface.GetAllNetworkInterfaces()
+                    .Any(adapter => adapter.GetIPProperties().UnicastAddresses.Any(unicast => unicast.Address.Equals(address))));
+        if (!localHost || settings.Port is < 1 or > 65535)
             throw new IOException("受控数据库服务必须与固定本机数据库端口一致。");
         _ = new WindowsServiceBusinessHost(options.PostgresServiceName);
         var config = Path.GetFullPath(options.PostgresConfigurationPath); var data = Path.GetFullPath(options.PostgresDataDirectory);

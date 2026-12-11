@@ -66,7 +66,8 @@ public sealed partial class ExamPackageManager : IDisposable
                 DeviceId = device.DeviceId,
                 CandidateId = _candidateId,
                 ExamId = examId,
-                AnswersInitialized = false
+                AnswersInitialized = false,
+                MarksCommittedAnswerInitialization = true
             });
         }
         catch { _store.Dispose(); throw; }
@@ -77,7 +78,8 @@ public sealed partial class ExamPackageManager : IDisposable
         // Legacy journals omit AnswersInitialized; revocation may already have erased
         // their unlock material, so absence of the new field cannot prove no answers exist.
         RequiresLocalAnswerRecovery = (_state.Started || _state.AnswersInitialized == true) && _state.Participation is not null &&
-            (_state.AnswersInitialized != false || _state.ProtectedUnlockMaterial is not null);
+            (_state.AnswersInitialized != false ||
+             !_state.MarksCommittedAnswerInitialization && _state.ProtectedUnlockMaterial is not null);
         CurrentPhase = _state.Ended ? Phase.Ended : _state.Revoked ? Phase.Revoked :
             _state.Participation?.BusinessState == ParticipationBusinessState.NotParticipating ? Phase.Withdrawn :
             _state.Participation is not null ? Phase.ConfirmedWaiting : Phase.Idle;

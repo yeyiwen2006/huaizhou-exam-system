@@ -5,10 +5,13 @@ param(
     [ValidateRange(1, 65535)][int]$PrimaryPort = 5432,
     [ValidateRange(1, 65535)][int]$StandbyPort = 5432,
     [ValidatePattern('^[a-z_][a-z0-9_]*$')][string]$ReplicationUser = 'exam_replication',
+    [ValidatePattern('^[a-z_][a-z0-9_]*$')][string]$ApplicationUser = 'exam_app',
+    [ValidatePattern('^[a-z_][a-z0-9_]*$')][string]$DatabaseName = 'school_exam',
     [Parameter(Mandatory = $true)][string]$DeploymentRoot,
     [Parameter(Mandatory = $true)][string]$ArchiveRoot,
     [Parameter(Mandatory = $true)][string]$CaCertificatePath,
     [ValidateRange(1, 2147483647)][int]$MaxSlotWalKeepSizeMB = 8192,
+    [ValidateRange(1, 2147483647)][int]$WalArchiveTimeoutSeconds = 60,
     [ValidatePattern('^[a-zA-Z_][a-zA-Z0-9_.-]*$')][string]$StandbyApplicationName = 'exam_standby',
     [ValidatePattern('^[a-z0-9_]+$')][string]$ReplicationSlot = 'exam_standby'
 )
@@ -46,18 +49,31 @@ try {
 $generatedCa = Join-Path $output 'ca.crt'
 $primaryText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../primary/postgresql.conf.fragment'))
 $standbyText = [IO.File]::ReadAllText((Join-Path $PSScriptRoot '../standby/postgresql.conf.fragment'))
+$archiveShell = if ([Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT) {
+    [IO.Path]::Combine([Environment]::SystemDirectory, 'WindowsPowerShell', 'v1.0', 'powershell.exe').Replace('\', '/')
+} else { '/usr/bin/pwsh' }
 $replacements = @{ '{{PRIMARY_ADDRESS}}' = $primary.ToString(); '{{REPLICATION_USER}}' = $ReplicationUser;
     '{{DEPLOY_ROOT}}' = $deploy.Replace('\', '/'); '{{ARCHIVE_ROOT}}' = $archive.Replace('\', '/');
     '{{CA_CERTIFICATE_PATH}}' = $generatedCa.Replace('\', '/');
+    '{{ARCHIVE_SHELL}}' = $archiveShell;
     '{{STANDBY_APPLICATION_NAME}}' = $StandbyApplicationName; '{{REPLICATION_SLOT}}' = $ReplicationSlot }
 foreach ($key in $replacements.Keys) {
     $primaryText = $primaryText.Replace($key, $replacements[$key]); $standbyText = $standbyText.Replace($key, $replacements[$key])
 }
 $primaryText = "port = $PrimaryPort`n" + $primaryText.Replace("max_slot_wal_keep_size = '8192MB'", "max_slot_wal_keep_size = '$($MaxSlotWalKeepSizeMB)MB'")
-$standbyText = "listen_addresses = '$($standby.ToString())'`nport = $StandbyPort`n" + $standbyText.Replace('port=5432', "port=$PrimaryPort")
-$bits = if ($standby.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork) { 32 } else { 128 }
+$primaryText = $primaryText.Replace("archive_timeout = '60s'", "archive_timeout = '$($WalArchiveTimeoutSeconds)s'")
+$standbyText = "listen_addresses = 'localhost,$($standby.ToString())'`nport = $StandbyPort`n" + $standbyText.Replace('port=5432', "port=$PrimaryPort")
+# Both machines may become primary. Native initialization uses normal SQL on postgres,
+# while WAL streaming and timeline reads use a physical replication connection.
+$addresses = @($primary, $standby, [Net.IPAddress]::Loopback, [Net.IPAddress]::IPv6Loopback)
+$hba = foreach ($address in ($addresses | Select-Object -Unique)) {
+    $bits = if ($address.AddressFamily -eq [Net.Sockets.AddressFamily]::InterNetwork) { 32 } else { 128 }
+    "hostssl replication $ReplicationUser $address/$bits scram-sha-256"
+    "hostssl postgres $ReplicationUser $address/$bits scram-sha-256"
+    "hostssl $DatabaseName $ApplicationUser $address/$bits scram-sha-256"
+}
 $files = [ordered]@{ 'primary.conf.fragment' = $primaryText; 'standby.conf.fragment' = $standbyText; 'ca.crt' = $caPem;
-    'pg_hba.conf.fragment' = "hostssl replication $ReplicationUser $standby/$bits scram-sha-256`n" }
+    'pg_hba.conf.fragment' = ($hba -join "`n") + "`n" }
 if (($files.Values -join "`n") -match '\{\{') { throw 'Unresolved template values prevent generation.' }
 # PostgreSQL on Windows reads native filenames/commands in the active Windows code page,
 # not UTF-8 unconditionally. Encode all fragments before creating output and reject lossy paths.
@@ -83,5 +99,5 @@ try {
         finally { $stream.Dispose() }
     }
     [ordered]@{ outputDirectory = $output; applied = $false; primary = $primary.ToString(); standby = $standby.ToString();
-        maxSlotWalKeepSizeMB = $MaxSlotWalKeepSizeMB; files = @($files.Keys) } | ConvertTo-Json
+        maxSlotWalKeepSizeMB = $MaxSlotWalKeepSizeMB; walArchiveTimeoutSeconds = $WalArchiveTimeoutSeconds; files = @($files.Keys) } | ConvertTo-Json
 } finally { $claim.Dispose(); [IO.File]::Delete($output + '.generation.lock') }

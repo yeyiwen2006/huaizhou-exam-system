@@ -199,6 +199,8 @@ public sealed class PostgresOperatorAccounts(NpgsqlDataSource dataSource) : IOpe
              WHERE username_key = @key;
             UPDATE exam.operator_sessions SET revoked_at = clock_timestamp()
              WHERE username_key = @key AND revoked_at IS NULL AND @status = 'disabled';
+            UPDATE exam.operator_access_revision SET revision = revision + 1 WHERE singleton;
+            NOTIFY exam_operator_status_changed;
             """, connection, transaction))
         {
             update.Parameters.AddWithValue("key", key);

@@ -29,9 +29,9 @@ public sealed record PostgresArchiveRecoveryOptions(string ArchiveDirectory, ulo
 
     public void Validate()
     {
-        if (!Path.IsPathFullyQualified(ArchiveDirectory) || SystemIdentifier == 0 || Timeline != 1 ||
+        if (!Path.IsPathFullyQualified(ArchiveDirectory) || SystemIdentifier == 0 || Timeline == 0 ||
             MaximumBytes is < 1024 * 1024 or > 16L * 1024 * 1024 * 1024 || Position == 0)
-            throw new ArgumentException("归档恢复要求绝对目录、有效集群标识、原始时间线1和有界恢复范围。");
+            throw new ArgumentException("归档恢复要求绝对目录、有效集群标识、确定的时间线和有界恢复范围。");
     }
 
     public static ulong ParseLsn(string value)
@@ -49,7 +49,9 @@ public sealed record PostgresArchiveRecoveryOptions(string ArchiveDirectory, ulo
 
 public sealed record RecoveryWalFile(string Name, long Length, string Sha256);
 public sealed record ArchiveRecoveryBinding(string RequestId, string ActorId, string BackupId, string WorkingDirectory,
-    PostgresArchiveRecoveryOptions Options, string BackupManifestSha256, IReadOnlyList<RecoveryWalFile> Files);
+    PostgresArchiveRecoveryOptions Options, string BackupManifestSha256, IReadOnlyList<RecoveryWalFile> Files,
+    [property: System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    string? TimelineHistory = null);
 
 /// <summary>Supplements only a stopped independent working copy. Never changes the backup or trusts archive freshness.</summary>
 public sealed class PostgresArchiveRecovery(PostgresArchiveRecoveryOptions options)
@@ -63,6 +65,8 @@ public sealed class PostgresArchiveRecovery(PostgresArchiveRecoveryOptions optio
         var binding = ReadBound(working, request, "wal-recovery.json");
         var plan = ReadBound(working, request, "wal-recovery-plan.json");
         if (!SameBinding(binding, plan)) throw new InvalidDataException("归档恢复最终记录与复制前计划不匹配。");
+        if (binding.TimelineHistory is not null && ReadHistory(Child(Child(Child(working.WorkingDirectory, "database"), "pg_wal"), HistoryName)) != binding.TimelineHistory)
+            throw new InvalidDataException("恢复工作副本的时间线历史与原计划不同。");
         return binding;
     }
 
@@ -91,13 +95,14 @@ public sealed class PostgresArchiveRecovery(PostgresArchiveRecoveryOptions optio
             await using var command = source.CreateCommand("""
                 SELECT pg_is_in_recovery(), pg_last_wal_replay_lsn()::text,
                        current_setting('recovery_target_lsn'), current_setting('recovery_target_timeline'),
-                       current_setting('restore_command')
+                       current_setting('restore_command'), (SELECT system_identifier::text FROM pg_control_system())
                 """);
             await using var row = await command.ExecuteReaderAsync(token);
             if (!await row.ReadAsync(token) || row.GetBoolean(0) || row.IsDBNull(1) ||
                 PostgresArchiveRecoveryOptions.ParseLsn(row.GetString(1)) < Options.Position ||
                 row.GetString(2) != Options.TargetLsn || row.GetString(3) != Options.Timeline.ToString(CultureInfo.InvariantCulture) ||
-                row.GetString(4) != "exit 1" || await row.ReadAsync(token))
+                row.GetString(4) != "exit 1" || row.GetString(5) != Options.SystemIdentifier.ToString(CultureInfo.InvariantCulture) ||
+                await row.ReadAsync(token))
                 throw new InvalidDataException("实际数据库未按固定目标完成受控重放。");
             return new("recovery-wal-replay", true, "实际数据库已核对归档重放位置及固定部署边界；此位置不证明最新已确认状态。", true);
         }
@@ -144,6 +149,7 @@ public sealed class PostgresArchiveRecovery(PostgresArchiveRecoveryOptions optio
             ranges[0].GetProperty("Timeline").GetUInt32() != Options.Timeline)
             throw new InvalidDataException("归档恢复记录的集群或时间线无效。");
         var startLsn = PostgresArchiveRecoveryOptions.ParseLsn(ranges[0].GetProperty("Start-LSN").GetString()!);
+        _ = ReadTargetLineage(binding.TimelineHistory, startLsn);
         var endLsn = PostgresArchiveRecoveryOptions.ParseLsn(ranges[0].GetProperty("End-LSN").GetString()!);
         var start = startLsn / size;
         if (startLsn >= endLsn || Options.Position <= endLsn || Options.Position / size < start ||
@@ -195,6 +201,16 @@ public sealed class PostgresArchiveRecovery(PostgresArchiveRecoveryOptions optio
         var end = PostgresArchiveRecoveryOptions.ParseLsn(ranges[0].GetProperty("End-LSN").GetString()!);
         if (start >= end || Options.Position <= end) throw new InvalidDataException("归档目标必须在完整基础备份结束位置之后。");
         var walDirectory = Child(database, "pg_wal");
+        string? history = null;
+        if (Options.Timeline > 1)
+        {
+            var local = Child(walDirectory, HistoryName);
+            var archived = Child(archive, HistoryName);
+            history = File.Exists(local) ? ReadHistory(local) : ReadHistory(archived);
+            if (File.Exists(local) && File.Exists(archived) && history != ReadHistory(archived))
+                throw new InvalidDataException("备份与归档的时间线历史不同，不能确定恢复分支。");
+        }
+        var lineage = ReadTargetLineage(history, start);
         var bundled = Directory.EnumerateFiles(walDirectory).FirstOrDefault(p => Path.GetFileName(p).Length == 24)
             ?? throw new InvalidDataException("基础备份没有可核实WAL段。");
         var size = await SegmentSizeAsync(bundled, token);
@@ -212,17 +228,28 @@ public sealed class PostgresArchiveRecovery(PostgresArchiveRecoveryOptions optio
             var destination = Child(walDirectory, name);
             var source = Child(archive, name);
             if (!File.Exists(source)) source = destination;
-            var file = await InspectSegmentAsync(source, name, number * size, size, token);
+            var file = await InspectSegmentAsync(source, name, number * size, size, lineage, token);
             if (File.Exists(destination) && await DigestAsync(destination, token) != file.Sha256)
                 throw new IOException("恢复槽已有同名不同内容WAL，保留原件。");
             files.Add(file);
         }
         var binding = new ArchiveRecoveryBinding(request.RequestId, request.ActorId, request.BackupId, working.WorkingDirectory,
-            Options, Convert.ToHexString(SHA256.HashData(manifestBytes)), files);
+            Options, Convert.ToHexString(SHA256.HashData(manifestBytes)), files, history);
         if (plan is not null && !SameBinding(plan, binding))
             throw new IOException("已绑定归档证据发生变化，禁止替换或重放。");
         // Persist the immutable intent before any WAL copy; interrupted preparation cannot change target on retry.
         if (plan is null) await DurableJsonFile.WriteAsync(planPath, binding, token, overwrite: false);
+        if (history is not null && !File.Exists(Child(walDirectory, HistoryName)))
+        {
+            var temporary = Child(walDirectory, "." + Guid.NewGuid().ToString("N") + ".tmp");
+            try
+            {
+                using (var stream = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write, FileShare.None))
+                { stream.Write(System.Text.Encoding.UTF8.GetBytes(history)); stream.Flush(true); }
+                File.Move(temporary, Child(walDirectory, HistoryName), overwrite: false);
+            }
+            finally { if (File.Exists(temporary)) File.Delete(temporary); }
+        }
         foreach (var file in files)
         {
             var destination = Child(walDirectory, file.Name);
@@ -269,7 +296,30 @@ public sealed class PostgresArchiveRecovery(PostgresArchiveRecoveryOptions optio
         return size;
     }
 
-    private async Task<RecoveryWalFile> InspectSegmentAsync(string path, string name, ulong address, uint size, CancellationToken token)
+    private string HistoryName => $"{Options.Timeline:X8}.history";
+
+    private static string ReadHistory(string path)
+    {
+        using var file = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
+        if (file.Length is < 1 or > 16384) throw new InvalidDataException("归档时间线历史长度无效。");
+        var bytes = new byte[(int)file.Length];
+        file.ReadExactly(bytes);
+        return new System.Text.UTF8Encoding(false, true).GetString(bytes);
+    }
+
+    private IReadOnlyList<BackupRetentionPolicy.TimelineSpan> ReadTargetLineage(string? history, ulong start)
+    {
+        if ((Options.Timeline == 1) != (history is null))
+            throw new InvalidDataException("当前时间线缺少对应的历史文件或记录含有多余历史。");
+        var histories = new Dictionary<uint, string>();
+        if (history is not null) histories.Add(Options.Timeline, history);
+        // This recovery format accepts a base backup wholly on the configured target timeline.
+        // Every ancestor's switch point must precede the beginning of that backup.
+        return BackupRetentionPolicy.ReadLineage(histories, Options.Timeline, start);
+    }
+
+    private async Task<RecoveryWalFile> InspectSegmentAsync(string path, string name, ulong address, uint size,
+        IReadOnlyList<BackupRetentionPolicy.TimelineSpan> lineage, CancellationToken token)
     {
         PathBoundary.RejectExistingReparsePoints(Path.GetDirectoryName(path)!, path);
         await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read);
@@ -279,7 +329,8 @@ public sealed class PostgresArchiveRecovery(PostgresArchiveRecoveryOptions optio
         if (BinaryPrimitives.ReadUInt16LittleEndian(header) != 0xD118 ||
             (BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(2)) & 2) == 0 ||
             (BinaryPrimitives.ReadUInt16LittleEndian(header.AsSpan(2)) & ~15) != 0 ||
-            BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(4)) != Options.Timeline ||
+            !lineage.Any(span => span.Timeline == BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(4)) &&
+                span.Start < address + 8192 && (span.Timeline == Options.Timeline || span.End > address)) ||
             BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(8)) != address ||
             BinaryPrimitives.ReadUInt64LittleEndian(header.AsSpan(24)) != Options.SystemIdentifier ||
             BinaryPrimitives.ReadUInt32LittleEndian(header.AsSpan(32)) != size ||

@@ -35,6 +35,7 @@ public partial class ExamInProgressPage : UserControl
     private InstructionsDocument? _displayedInstructions;
     private OptionRegionMap? _regionMap;
     private string? _regionError;
+    private string? _questionRenderError;
     private string? _currentQuestionId;
     private int _renderGeneration;
     private int _workbenchGeneration;
@@ -168,16 +169,16 @@ public partial class ExamInProgressPage : UserControl
         if (_focusWindow is not null) return;
         if (Window.GetWindow(this) is not { } window) return;
         _focusWindow = window;
-        window.Deactivated += OnWindowDeactivated;
-        window.Activated += OnWindowActivated;
+        Application.Current.Deactivated += OnWindowDeactivated;
+        Application.Current.Activated += OnWindowActivated;
         window.PreviewKeyDown += OnNavigationKeyDown;
     }
 
     private void DetachFocusWindow()
     {
         if (_focusWindow is not { } window) return;
-        window.Deactivated -= OnWindowDeactivated;
-        window.Activated -= OnWindowActivated;
+        Application.Current.Deactivated -= OnWindowDeactivated;
+        Application.Current.Activated -= OnWindowActivated;
         window.PreviewKeyDown -= OnNavigationKeyDown;
         _focusWindow = null;
     }
@@ -281,7 +282,7 @@ public partial class ExamInProgressPage : UserControl
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (IsWorkbenchError(error))
         {
-            _regionError ??= "题目显示失败，请联系监考人员。";
+            _questionRenderError ??= "本题显示失败，可重试或切换到其他题目。";
             RefreshStatus();
         }
         finally { _jumping = false; RefreshStatus(); }
@@ -299,7 +300,7 @@ public partial class ExamInProgressPage : UserControl
             if (_lifetime.IsCancellationRequested) return;
             PaperBanner.Level = result is { Succeeded: true } ? StatusLevel.Info : StatusLevel.Warning;
             PaperBanner.Message = result is { Succeeded: true }
-                ? "已确认查看更正后的试题。"
+                ? "本机已保存查看记录，等待服务器确认。"
                 : "确认未保存成功，请查看当前试题后重新确认。";
             PaperBanner.IsOpen = true;
         }
@@ -324,16 +325,15 @@ public partial class ExamInProgressPage : UserControl
         _navigation.GoToExamSelection();
     }
 
-    private bool CanAnswer =>
+    private bool CanSubmit =>
         !_lifetime.IsCancellationRequested && !_submitting && !_rendering && !_runtime.IsPaperUpdateInProgress &&
         _sync.Phase is not (SubmissionSyncPhase.Blocked or SubmissionSyncPhase.Confirmed) &&
         _runtime.Manager.CurrentPhase == ExamPackageManager.Phase.Unlocked &&
-        ReferenceEquals(_loadedPaper, _runtime.Paper) && QuestionView.HasQuestion &&
-        _navigator is not null &&
-        _regionMap is not null &&
-        _regionError is null &&
+        ReferenceEquals(_loadedPaper, _runtime.Paper) && _navigator is not null && _regionMap is not null && _regionError is null &&
         _runtime.Answers is { Status: AnswerSessionStatus.Active } &&
         !_runtime.HasFixedSubmission;
+
+    private bool CanAnswer => CanSubmit && QuestionView.HasQuestion && _questionRenderError is null;
 
     private async Task InitializeWorkbenchAsync()
     {
@@ -400,6 +400,7 @@ public partial class ExamInProgressPage : UserControl
         _navigator = null;
         _regionMap = null;
         _regionError = null;
+        _questionRenderError = null;
         _currentQuestionId = null;
         _rendering = false;
         QuestionView.ClearContent();
@@ -409,6 +410,8 @@ public partial class ExamInProgressPage : UserControl
     {
         if (_navigator is null || _currentQuestionId is null || _lifetime.IsCancellationRequested) return;
         var generation = ++_renderGeneration;
+        _questionRenderError = null;
+        QuestionView.ClearContent();
         var paper = _loadedPaper;
         var question = _navigator.Find(_currentQuestionId) ?? throw new InvalidOperationException("当前题不在学生清单内。");
         _rendering = true;
@@ -429,7 +432,7 @@ public partial class ExamInProgressPage : UserControl
             {
                 QuestionView.UpdateAnswer(answers.Answers.TryGetValue(question.QuestionId, out var value)
                     ? value : AnswerValue.Empty());
-                if (_regionMap is not null && _regionError is null && answers.Status == AnswerSessionStatus.Active &&
+                if (_regionMap is not null && _regionError is null && _questionRenderError is null && answers.Status == AnswerSessionStatus.Active &&
                     !_runtime.HasFixedSubmission && answers.CurrentQuestionId != question.QuestionId)
                     await answers.SetCurrentQuestionAsync(question.QuestionId, ct);
             }
@@ -438,7 +441,7 @@ public partial class ExamInProgressPage : UserControl
         catch (Exception error) when (IsWorkbenchError(error))
         {
             if (generation == _renderGeneration && ReferenceEquals(paper, _runtime.Paper))
-                _regionError = "题目切换未完成，已作答内容已保存。请重新点击题号；如仍未完成，请联系监考人员。";
+                _questionRenderError = "本题暂时无法显示。可重新点击题号或继续作答其他题目，原答案已保留。";
         }
         finally
         {
@@ -515,7 +518,7 @@ public partial class ExamInProgressPage : UserControl
     private void OnRegionsInvalid(string message)
     {
         if (_lifetime.IsCancellationRequested) { return; }
-        _regionError = "本题的选项位置无法确定，暂无法作答。请联系监考人员。";
+        _questionRenderError = "本题暂时无法显示或识别选项。可重新点击题号或继续作答其他题目，请联系监考人员。";
         QuestionView.SetInteractionEnabled(false);
         RefreshStatus();
     }
@@ -539,7 +542,7 @@ public partial class ExamInProgressPage : UserControl
     private async Task NavigateToQuestionAsync(string questionId)
     {
         if (!_answerBusy && !_rendering && !_submitting && !_lifetime.IsCancellationRequested &&
-            !string.Equals(questionId, _currentQuestionId, StringComparison.Ordinal) &&
+            (_questionRenderError is not null || !string.Equals(questionId, _currentQuestionId, StringComparison.Ordinal)) &&
             _navigator?.Find(questionId) is not null)
         {
             _currentQuestionId = questionId;
@@ -550,7 +553,7 @@ public partial class ExamInProgressPage : UserControl
             catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
             catch (Exception error) when (IsWorkbenchError(error))
             {
-                _regionError ??= "题目显示失败，请联系监考人员。";
+                _questionRenderError ??= "本题显示失败，可重试或切换到其他题目。";
                 RefreshStatus();
             }
         }
@@ -608,7 +611,7 @@ public partial class ExamInProgressPage : UserControl
 
     private async void OnSubmit(object sender, RoutedEventArgs e)
     {
-        if (_submitting || _answerBusy || _rendering || _lifetime.IsCancellationRequested || _runtime.HasFixedSubmission)
+        if (!CanSubmit || _answerBusy)
         {
             return;
         }
@@ -757,7 +760,7 @@ public partial class ExamInProgressPage : UserControl
             ? "取消标记"
             : "标记本题";
         MarkButton.IsEnabled = CanAnswer && !_answerBusy;
-        Submit.IsEnabled = CanAnswer && !_answerBusy;
+        Submit.IsEnabled = CanSubmit && !_answerBusy;
         NavList.IsEnabled = !_answerBusy && !_rendering && !_submitting && !_lifetime.IsCancellationRequested &&
             _runtime.Paper is not null;
         QuestionView.SetInteractionEnabled(CanAnswer && !_answerBusy);
@@ -770,10 +773,10 @@ public partial class ExamInProgressPage : UserControl
                       _runtime.Answers?.Status == AnswerSessionStatus.PermissionDenied;
         RevokedOverlay.Visibility = revoked ? Visibility.Visible : Visibility.Collapsed;
 
-        if (_regionError is not null)
+        if ((_regionError ?? _questionRenderError) is { } displayError)
         {
             PaperBanner.Level = StatusLevel.Danger;
-            PaperBanner.Message = _regionError;
+            PaperBanner.Message = displayError;
         }
         else if (_runtime.HasFixedSubmission)
         {
@@ -789,7 +792,7 @@ public partial class ExamInProgressPage : UserControl
                 ExamPackageManager.Phase.Revoked => "本机已停止作答，请联系监考人员。",
                 ExamPackageManager.Phase.Unlocked when _navigator is null => "正在准备试题。",
                 ExamPackageManager.Phase.Unlocked when _regionMap is null => "本场试卷暂无法作答，请联系监考人员。",
-                ExamPackageManager.Phase.Unlocked => string.Empty,
+                ExamPackageManager.Phase.Unlocked => _runtime.ReviewDeliveryMessage ?? string.Empty,
                 _ => "试题尚未解锁，请等待开考；如已到开考时间，请联系监考人员。",
             };
         }

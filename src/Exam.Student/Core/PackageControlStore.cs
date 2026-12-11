@@ -50,6 +50,7 @@ internal sealed record PackageControlState
     public AuthorizedAnswerRecovery? PendingAnswerRecovery { get; init; }
     public bool Started { get; init; }
     public bool? AnswersInitialized { get; init; }
+    public bool MarksCommittedAnswerInitialization { get; init; }
     public bool Ended { get; init; }
     public bool Revoked { get; init; }
     public long LifecycleStateVersion { get; init; }

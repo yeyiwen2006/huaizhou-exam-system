@@ -59,7 +59,10 @@ public enum VersioningErrorCode
     NoContentChange,
 
     /// <summary>首次发布时已达到最新开考时间，或考试已经开始。</summary>
-    InitialPublicationWindowClosed
+    InitialPublicationWindowClosed,
+
+    /// <summary>当前授权和试卷版本有效，服务器还在等待该设备的安装回执。</summary>
+    PaperInstallationPending
 }
 
 public sealed record ScheduleWindow(DateTimeOffset StartsAt, DateTimeOffset EndsAt);

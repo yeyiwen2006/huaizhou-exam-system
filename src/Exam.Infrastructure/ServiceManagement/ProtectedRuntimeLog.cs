@@ -22,10 +22,12 @@ public sealed class ProtectedRuntimeLogWriter
         Check();
     }
 
-    public void Write(string category, string level, int eventId)
+    public void Write(string category, string level, int eventId, Exception? error = null, string? requestId = null)
     {
         if (level is not ("Warning" or "Error" or "Critical") || !ValidCategory(category)) return;
-        var entry = new ProtectedRuntimeLogEntry(DateTimeOffset.UtcNow, _source, level, category, eventId);
+        var (cause, state) = Classify(error);
+        var entry = new ProtectedRuntimeLogEntry(DateTimeOffset.UtcNow, _source, level, category, eventId, cause, state,
+            Guid.TryParse(requestId, out _) ? requestId : null);
         var bytes = JsonSerializer.SerializeToUtf8Bytes(entry, JsonDefaults.Create());
         lock (WriteGate)
         {
@@ -44,7 +46,7 @@ public sealed class ProtectedRuntimeLogWriter
                 output.WriteByte((byte)'\n');
                 output.Flush(flushToDisk: true);
             }
-            catch (Exception error) when (error is IOException or UnauthorizedAccessException or ArgumentException)
+            catch (Exception logError) when (logError is IOException or UnauthorizedAccessException or ArgumentException)
             {
                 // Logging must not change the outcome of an exam transaction. A missing/unreadable
                 // configured log is surfaced by the management read endpoint instead of logging secrets elsewhere.
@@ -62,6 +64,32 @@ public sealed class ProtectedRuntimeLogWriter
     public static bool ValidCategory(string category) => category.Length is > 0 and <= 200 &&
         category.StartsWith("Exam.", StringComparison.Ordinal) &&
         category.All(c => char.IsAsciiLetterOrDigit(c) || c is '.' or '_' or '+');
+
+    private static (string? Cause, string? SqlState) Classify(Exception? error)
+    {
+        string? cause = null;
+        for (var current = error; current is not null; current = current.InnerException)
+        {
+            if (current is Npgsql.PostgresException postgres && ValidSqlState(postgres.SqlState))
+                return ("PostgreSQL", postgres.SqlState);
+            cause = current switch
+            {
+                TimeoutException => "Timeout", OperationCanceledException => "Canceled",
+                System.Security.Authentication.AuthenticationException => "TLS",
+                UnauthorizedAccessException => "AccessDenied", FileNotFoundException or DirectoryNotFoundException => "MissingFile",
+                System.Net.Sockets.SocketException or HttpRequestException => "Network",
+                Npgsql.NpgsqlException => "DatabaseConnection", System.ComponentModel.Win32Exception => "WindowsService",
+                IOException io when (io.HResult & 0xffff) is 39 or 112 => "DiskFull",
+                IOException => "Storage", _ => cause
+            };
+        }
+        return (cause, null);
+    }
+
+    internal static bool ValidSqlState(string value) => value.Length == 5 &&
+        value.All(c => char.IsAsciiDigit(c) || c is >= 'A' and <= 'Z');
+    internal static bool ValidCause(string? value) => value is null or "PostgreSQL" or "Timeout" or "Canceled" or "TLS" or
+        "AccessDenied" or "MissingFile" or "Network" or "DatabaseConnection" or "WindowsService" or "DiskFull" or "Storage";
 
 }
 
@@ -93,7 +121,10 @@ public static class ProtectedRuntimeLogReader
                 try { entry = JsonSerializer.Deserialize<ProtectedRuntimeLogEntry>(line, JsonDefaults.Create()); }
                 catch (JsonException) { throw new InvalidDataException("受保护日志格式无效。"); }
                 if (entry is null || entry.Source != source || entry.Level is not ("Warning" or "Error" or "Critical") ||
-                    !ProtectedRuntimeLogWriter.ValidCategory(entry.Category) || entry.Timestamp == default)
+                    !ProtectedRuntimeLogWriter.ValidCategory(entry.Category) || entry.Timestamp == default ||
+                    !ProtectedRuntimeLogWriter.ValidCause(entry.Cause) ||
+                    entry.SqlState is not null && !ProtectedRuntimeLogWriter.ValidSqlState(entry.SqlState) ||
+                    entry.RequestId is not null && !Guid.TryParse(entry.RequestId, out _))
                     throw new InvalidDataException("受保护日志内容无效。");
                 entries.Add(entry);
             }

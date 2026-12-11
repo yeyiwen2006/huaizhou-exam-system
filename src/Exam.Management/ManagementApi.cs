@@ -103,6 +103,9 @@ public static class ManagementApi
             catch (Exception error) when (error is JsonException or ArgumentException or BadHttpRequestException)
             { await WriteAsync(context, runtime, null, new ApiError(ErrorCodes.InvalidInput, "管理请求格式或字段无效。"), 400); }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { }
+            catch (Exception error) when ((error is HttpRequestException or TimeoutException or InvalidDataException) &&
+                (context.Request.Path == "/management/v1/session" || context.Request.Path == "/management/v1/peer-session"))
+            { await WriteAsync(context, runtime, null, new ApiError(ErrorCodes.ServiceRecovering, "对端会话核验未完成，请检查对端服务、网络和 HTTPS 证书后重试。", Retryable: true), 503); }
             catch (Exception)
             { await WriteAsync(context, runtime, null, new ApiError(ErrorCodes.PersistenceFailed, "服务器管理依赖不可用，请核对受保护配置与操作记录。", Retryable: true), 503); }
         });
@@ -118,6 +121,8 @@ public static class ManagementApi
         });
         app.MapGet("/management/v1/service/configuration", async (HttpContext context, ManagementRuntime runtime) =>
             await WriteAsync(context, runtime, await runtime.GetConfigurationAsync(context.RequestAborted)));
+        app.MapGet("/management/v1/service/backup-verify", async (HttpContext context, ManagementRuntime runtime) =>
+            await WriteAsync(context, runtime, await runtime.VerifySelectedBackupAsync(context.RequestAborted)));
         app.MapGet("/management/v1/service/backup-info", async (HttpContext context, ManagementRuntime runtime) =>
         {
             var directory = context.Request.Query["sourceDirectory"];

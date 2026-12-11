@@ -39,9 +39,11 @@ public sealed class FileManagementOperationStore : IManagementOperationStore
         }
     }
 
-    public async Task<ManagementOperation?> FindAsync(string requestId, CancellationToken cancellationToken)
+    public Task<ManagementOperation?> FindAsync(string requestId, CancellationToken cancellationToken) =>
+        ReadRecordAsync(Resolve(requestId), requestId, cancellationToken);
+
+    private async Task<ManagementOperation?> ReadRecordAsync(string path, string? requestId, CancellationToken cancellationToken)
     {
-        var path = Resolve(requestId);
         Check(path);
         FileStream input;
         try { input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete); }
@@ -55,7 +57,8 @@ public sealed class FileManagementOperationStore : IManagementOperationStore
                 ?? throw new InvalidDataException("操作记录不完整。");
             Validate(operation);
             // Canonical byte equality detects missing, duplicate, unknown fields and invalid enum spellings.
-            if (operation.RequestId != requestId || !payload.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(operation, _json)))
+            if ((requestId is null ? Resolve(operation.RequestId) != path : operation.RequestId != requestId) ||
+                !payload.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(operation, _json)))
                 throw new InvalidDataException("操作记录内容或标识不一致，须人工核对。");
             return operation;
         }
@@ -102,29 +105,27 @@ public sealed class FileManagementOperationStore : IManagementOperationStore
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
 
-    public async Task<bool> HasUnverifiedOperationsAsync(CancellationToken cancellationToken)
+    public Task<bool> HasUnverifiedOperationsAsync(CancellationToken cancellationToken) =>
+        HasUnverifiedOperationsAsync((_, _) => Task.FromResult(false), cancellationToken);
+
+    public async Task<bool> HasUnverifiedOperationsAsync(Func<ManagementOperation, CancellationToken, Task<bool>> settleService,
+        CancellationToken cancellationToken)
     {
         Check(_directory);
         foreach (var path in OperationFiles())
         {
-            Check(path);
-            // FindAsync also verifies the canonical filename and the complete persisted record.
-            await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (input.Length is <= 0 or > MaximumBytes) throw new InvalidDataException("操作记录大小无效。");
-            var bytes = new byte[checked((int)input.Length)];
-            await input.ReadExactlyAsync(bytes, cancellationToken);
-            using var document = JsonDocument.Parse(bytes);
-            if (!document.RootElement.TryGetProperty("requestId", out var requestId) || requestId.ValueKind != JsonValueKind.String)
-                throw new InvalidDataException("操作记录缺少请求标识。");
-            var id = requestId.GetString() ?? throw new InvalidDataException("操作记录缺少请求标识。");
-            if (Resolve(id) != path) throw new InvalidDataException("操作记录文件名与请求标识不符。");
-            var record = await FindAsync(id, cancellationToken) ?? throw new InvalidDataException("操作记录消失。");
+            // Release the read handle before the observer atomically replaces this record on Windows.
+            var record = await ReadRecordAsync(path, null, cancellationToken) ?? throw new InvalidDataException("操作记录消失。");
             // Checks and backup creation do not replace live service/configuration/recovery state.
             // Their interrupted records remain queryable, but must not block startup or failover.
             // A selected backup still has to pass the normal restore/startup validation.
             if (record.Kind is not (ManagementOperationKind.Checks or ManagementOperationKind.Backup) &&
                 record.Phase is ManagementOperationPhase.Accepted or ManagementOperationPhase.NeedsVerification or ManagementOperationPhase.Staged)
+            {
+                if (record.Kind is ManagementOperationKind.Start or ManagementOperationKind.Stop or ManagementOperationKind.Configure &&
+                    await settleService(record, cancellationToken)) continue;
                 return true;
+            }
         }
         return false;
     }
@@ -145,17 +146,7 @@ public sealed class FileManagementOperationStore : IManagementOperationStore
     {
         foreach (var path in OperationFiles())
         {
-            Check(path);
-            await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (input.Length is <= 0 or > MaximumBytes) throw new InvalidDataException("操作记录大小无效。");
-            var bytes = new byte[checked((int)input.Length)];
-            await input.ReadExactlyAsync(bytes, token);
-            using var document = JsonDocument.Parse(bytes);
-            if (!document.RootElement.TryGetProperty("requestId", out var id) || id.ValueKind != JsonValueKind.String)
-                throw new InvalidDataException("操作记录缺少请求标识。");
-            var requestId = id.GetString() ?? throw new InvalidDataException("操作记录缺少请求标识。");
-            if (Resolve(requestId) != path) throw new InvalidDataException("操作记录文件名与请求标识不符。");
-            var later = await FindAsync(requestId, token) ?? throw new InvalidDataException("操作记录消失。");
+            var later = await ReadRecordAsync(path, null, token) ?? throw new InvalidDataException("操作记录消失。");
             if (later.Kind == ManagementOperationKind.Stop && later.RequestId != operation.RequestId &&
                 later.ServerId == operation.ServerId && later.NodeId == operation.NodeId && later.AcceptedAt >= operation.AcceptedAt)
                 return true;
@@ -172,17 +163,7 @@ public sealed class FileManagementOperationStore : IManagementOperationStore
         foreach (var path in OperationFiles())
         {
             if (++scanned > 10000) throw new InvalidDataException("操作记录过多，须通过受保护维护流程归档后查询。");
-            Check(path);
-            await using var input = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
-            if (input.Length is <= 0 or > MaximumBytes) throw new InvalidDataException("操作记录大小无效。");
-            var bytes = new byte[checked((int)input.Length)];
-            await input.ReadExactlyAsync(bytes, cancellationToken);
-            using var document = JsonDocument.Parse(bytes);
-            if (!document.RootElement.TryGetProperty("requestId", out var id) || id.ValueKind != JsonValueKind.String)
-                throw new InvalidDataException("操作记录缺少请求标识。");
-            var requestId = id.GetString() ?? throw new InvalidDataException("操作记录缺少请求标识。");
-            if (Resolve(requestId) != path) throw new InvalidDataException("操作记录文件名与请求标识不符。");
-            var operation = await FindAsync(requestId, cancellationToken) ?? throw new InvalidDataException("操作记录消失。");
+            var operation = await ReadRecordAsync(path, null, cancellationToken) ?? throw new InvalidDataException("操作记录消失。");
             entries.Add(new(operation.RequestId, operation.Kind, operation.Phase,
                 operation.AcceptedAt, operation.UpdatedAt, operation.Error?.Code, operation.FailoverContinuationPending));
         }

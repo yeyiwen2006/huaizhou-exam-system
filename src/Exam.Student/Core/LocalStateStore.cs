@@ -52,7 +52,14 @@ public sealed record FixedSubmissionRecord(
     long EntryVersion = 0,
     string? DeviceId = null,
     long AuthorizationVersion = 0,
-    SubmissionReceipt? Receipt = null);
+    SubmissionReceipt? Receipt = null)
+{
+    public long ConfirmedServerEpoch { get; init; }
+    public long? OriginalReceiptServerEpoch { get; init; }
+    public IReadOnlyList<ReceiptConfirmation> ReceiptChanges { get; init; } = [];
+}
+
+public sealed record ReceiptConfirmation(long ServerEpoch, SubmissionReceipt Receipt);
 
 /// <summary>兼容的资源准备记录；受保护控制日志仍由 ExamPackageManager 管理。</summary>
 public sealed record PreparationRecord(
@@ -68,7 +75,12 @@ public sealed record PaperUpdateReviewRecord(
     long PaperVersion,
     DateTimeOffset ReceivedAt,
     DateTimeOffset InstalledAt,
-    DateTimeOffset ConfirmedAt);
+    DateTimeOffset ConfirmedAt)
+{
+    public bool ServerConfirmed { get; init; }
+    public string? DeliveryError { get; init; }
+    public StudentExamRuntime.ReviewConfirmationPayload? Delivery { get; init; }
+}
 
 /// <summary>
 /// 待上报发件箱：失焦事件与复核确认先落盘，再由同步回合补报；服务器确认后删除。
@@ -112,6 +124,16 @@ public interface ILocalStateStore : IDisposable
     /// <summary>保存试卷修题复核确认；同一版本首次确认后保持原记录，不因重复确认覆盖。</summary>
     Task<StoreWriteResult> SavePaperUpdateReviewAsync(
         LocalStateKey key, PaperUpdateReviewRecord record, CancellationToken ct = default);
+
+    async Task<StoreWriteResult> QueuePaperReviewAsync(LocalStateKey key, PaperUpdateReviewRecord record,
+        PendingUploadRecord upload, CancellationToken ct = default)
+    {
+        var saved = await SavePaperUpdateReviewAsync(key, record, ct);
+        return saved.Succeeded ? await EnqueueUploadAsync(key, upload, ct) : saved;
+    }
+
+    Task<StoreWriteResult> FinishPaperReviewUploadAsync(LocalStateKey key, string itemId, long version,
+        string? error, CancellationToken ct = default) => DeleteUploadAsync(key, itemId, ct);
 
     /// <summary>按版本升序读取全部复核确认记录。</summary>
     Task<IReadOnlyList<PaperUpdateReviewRecord>> LoadPaperUpdateReviewsAsync(
@@ -738,14 +760,38 @@ public sealed class SqliteLocalStateStore : ILocalStateStore, ISubmissionReceipt
     /// <summary>只给既有不可变答卷追加原回执；不允许重写答卷或替换另一份回执。</summary>
     public Task<StoreWriteResult> SaveSubmissionReceiptAsync(
         LocalStateKey key, SubmissionReceipt receipt, CancellationToken ct = default) =>
+        SaveSubmissionReceiptAsync(key, receipt, 0, ct);
+
+    public Task<StoreWriteResult> SaveSubmissionReceiptAsync(
+        LocalStateKey key, SubmissionReceipt receipt, long serverEpoch, CancellationToken ct = default) =>
         WriteAsync(key, (conn, tx) =>
         {
             var record = LoadFixedRaw(conn, tx, key) ?? throw new InvalidDataException("没有对应的固定答卷，不能登记回执。");
             ValidateFixedState(LoadState(conn, tx, key) ?? throw new InvalidDataException("原答卷状态缺失。"), record);
             Require(SubmissionReceiptValidation.Matches(receipt, record, key.ExamId, key.CandidateId),
                 "服务器回执与本地固定答卷不一致。");
-            Require(record.Receipt is null || record.Receipt == receipt, "不能替换已登记的原回执。");
-            if (record.Receipt is null) Put(conn, tx, key, "fixed_submission", record with { Receipt = receipt });
+            Require(receipt.MatchedAnswerVersion is null || receipt.MatchedAnswerVersion == record.AnswerVersion,
+                "服务器确认的答卷版本与本机固定记录不一致。");
+            var canonical = receipt with { MatchedAnswerVersion = null };
+            var latest = record.ReceiptChanges.LastOrDefault()?.Receipt ?? record.Receipt;
+            var verified = serverEpoch > 0 && receipt.MatchedAnswerVersion == record.AnswerVersion;
+            if (latest is not null && latest != canonical)
+            {
+                Require(verified && serverEpoch > record.ConfirmedServerEpoch,
+                    "回执发生变化，须由更高代次的可信主机核对原固定答案和设备授权后才能登记。");
+                Put(conn, tx, key, "fixed_submission", record with
+                {
+                    ConfirmedServerEpoch = serverEpoch,
+                    ReceiptChanges = [.. record.ReceiptChanges, new(serverEpoch, canonical)]
+                });
+            }
+            else if (latest is null || verified && serverEpoch > record.ConfirmedServerEpoch)
+                Put(conn, tx, key, "fixed_submission", record with
+                {
+                    Receipt = record.Receipt ?? canonical,
+                    OriginalReceiptServerEpoch = record.Receipt is null && verified ? serverEpoch : record.OriginalReceiptServerEpoch,
+                    ConfirmedServerEpoch = verified ? Math.Max(serverEpoch, record.ConfirmedServerEpoch) : record.ConfirmedServerEpoch
+                });
         }, ct);
 
     public Task<StoreWriteResult> SavePreparationAsync(LocalStateKey key, PreparationRecord record, CancellationToken ct = default) =>
@@ -772,7 +818,16 @@ public sealed class SqliteLocalStateStore : ILocalStateStore, ISubmissionReceipt
 
     public Task<StoreWriteResult> SavePaperUpdateReviewAsync(
         LocalStateKey key, PaperUpdateReviewRecord record, CancellationToken ct = default) =>
-        WriteAsync(key, (conn, tx) =>
+        WriteAsync(key, (conn, tx) => InsertReview(conn, tx, key, record), ct);
+
+    public Task<StoreWriteResult> QueuePaperReviewAsync(LocalStateKey key, PaperUpdateReviewRecord record,
+        PendingUploadRecord upload, CancellationToken ct = default) => WriteAsync(key, (conn, tx) =>
+        {
+            InsertReview(conn, tx, key, record);
+            InsertUpload(conn, tx, key, upload);
+        }, ct);
+
+    private static void InsertReview(SqliteConnection conn, SqliteTransaction tx, LocalStateKey key, PaperUpdateReviewRecord record)
         {
             Require(record.PaperVersion >= 1, "复核记录的试卷版本无效。");
             // 首次确认保持原记录：重复确认（崩溃后重放）不改变原始确认时间。
@@ -783,6 +838,21 @@ public sealed class SqliteLocalStateStore : ILocalStateStore, ISubmissionReceipt
                 """);
             command.Parameters.AddWithValue("$v", record.PaperVersion);
             command.Parameters.AddWithValue("$payload", JsonSerializer.Serialize(record, JsonOptions));
+            command.ExecuteNonQuery();
+        }
+
+    public Task<StoreWriteResult> FinishPaperReviewUploadAsync(LocalStateKey key, string itemId, long version,
+        string? error, CancellationToken ct = default) => WriteAsync(key, (conn, tx) =>
+        {
+            using var command = KeyCommand(conn, tx, key, """
+                UPDATE paper_update_review SET payload=json_set(payload,'$.serverConfirmed',json($confirmed),'$.deliveryError',$error)
+                 WHERE server_key=$s AND exam_id=$e AND candidate_id=$c AND paper_version=$v;
+                DELETE FROM upload_outbox WHERE server_key=$s AND exam_id=$e AND candidate_id=$c AND item_id=$item;
+                """);
+            command.Parameters.AddWithValue("$v", version);
+            command.Parameters.AddWithValue("$item", itemId);
+            command.Parameters.AddWithValue("$confirmed", error is null ? "true" : "false");
+            command.Parameters.AddWithValue("$error", (object?)error ?? DBNull.Value);
             command.ExecuteNonQuery();
         }, ct);
 
@@ -819,7 +889,9 @@ public sealed class SqliteLocalStateStore : ILocalStateStore, ISubmissionReceipt
 
     public Task<StoreWriteResult> EnqueueUploadAsync(
         LocalStateKey key, PendingUploadRecord record, CancellationToken ct = default) =>
-        WriteAsync(key, (conn, tx) =>
+        WriteAsync(key, (conn, tx) => InsertUpload(conn, tx, key, record), ct);
+
+    private static void InsertUpload(SqliteConnection conn, SqliteTransaction tx, LocalStateKey key, PendingUploadRecord record)
         {
             ArgumentNullException.ThrowIfNull(record);
             Require(!string.IsNullOrWhiteSpace(record.ItemId), "待上报记录的标识不能为空。");
@@ -835,7 +907,7 @@ public sealed class SqliteLocalStateStore : ILocalStateStore, ISubmissionReceipt
             command.Parameters.AddWithValue("$kind", record.Kind);
             command.Parameters.AddWithValue("$payload", record.Payload);
             command.ExecuteNonQuery();
-        }, ct);
+        }
 
     public Task<IReadOnlyList<PendingUploadRecord>> LoadUploadsAsync(
         LocalStateKey key, int limit, CancellationToken ct = default) =>
@@ -967,12 +1039,32 @@ public sealed class SqliteLocalStateStore : ILocalStateStore, ISubmissionReceipt
 
     private static FixedSubmissionRecord? LoadFixedRaw(SqliteConnection conn, SqliteTransaction tx, LocalStateKey key)
     {
-        var record = ReadRecord<FixedSubmissionRecord>(conn, tx, key, "fixed_submission");
-        if (record is not null)
+        var json = ReadJson(conn, tx, key, "fixed_submission");
+        if (json is null) return null;
+        var record = JsonSerializer.Deserialize<FixedSubmissionRecord>(json, JsonOptions) ??
+            throw new InvalidDataException("固定答卷记录损坏。");
+        if (record.AnswerVersion == 0)
         {
-            ValidateFixed(record);
-            Require(record.Receipt is null || SubmissionReceiptValidation.Matches(record.Receipt, record, key.ExamId, key.CandidateId),
-                "本地回执与原答卷不一致，不能作为交卷成功依据。");
+            using var document = JsonDocument.Parse(json);
+            if (!document.RootElement.TryGetProperty("answerVersion", out _))
+            {
+                // An older unversioned fixed record can borrow only its own matching, atomically saved snapshot's version.
+                var state = LoadState(conn, tx, key) ?? throw new InvalidDataException("历史固定答卷缺少可核对的本机版本。");
+                record = record with { AnswerVersion = state.AnswerVersion };
+                ValidateFixed(record);
+                ValidateFixedState(state, record);
+            }
+        }
+        ValidateFixed(record);
+        Require(record.Receipt is null || SubmissionReceiptValidation.Matches(record.Receipt, record, key.ExamId, key.CandidateId),
+            "本地回执与原答卷不一致，不能作为交卷成功依据。");
+        long previousEpoch = 0;
+        foreach (var change in record.ReceiptChanges ?? throw new InvalidDataException("主备恢复回执记录缺失。"))
+        {
+            if (change is null || record.Receipt is null || change.ServerEpoch <= previousEpoch || change.ServerEpoch > record.ConfirmedServerEpoch ||
+                !SubmissionReceiptValidation.Matches(change.Receipt, record, key.ExamId, key.CandidateId))
+                throw new InvalidDataException("主备恢复回执记录不一致。");
+            previousEpoch = change.ServerEpoch;
         }
         return record;
     }

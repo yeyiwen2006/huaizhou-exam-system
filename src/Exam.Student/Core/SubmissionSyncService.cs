@@ -39,7 +39,10 @@ public sealed class SubmissionSyncService(
     private string _statusText = "同步服务尚未启动。";
     private SubmissionReceipt? _confirmedReceipt;
     private SubmissionReceipt? _receiptToSave;
-    private string? _syncedRequestId;
+    private long _receiptToSaveEpoch;
+    private bool _allowFixedAfterProgressBlock;
+    private PendingSnapshot? _syncedSnapshot;
+    private long? _progressChangedAt;
     private long _syncedAt;
     private int _uploadRetryCount;
     private long _observedFocusRevision = -1;
@@ -73,7 +76,7 @@ public sealed class SubmissionSyncService(
         {
             while (!linked.IsCancellationRequested)
             {
-                var delay = await RoundAsync(linked.Token).ConfigureAwait(false);
+                var delay = await RoundAsync(linked.Token, combineEdits: true).ConfigureAwait(false);
                 await _wake.WaitAsync(delay, linked.Token).ConfigureAwait(false);
             }
         }
@@ -122,13 +125,14 @@ public sealed class SubmissionSyncService(
         finally { ExitOperation(); }
     }
 
-    private async Task<TimeSpan> RoundAsync(CancellationToken ct)
+    private async Task<TimeSpan> RoundAsync(CancellationToken ct, bool combineEdits = false)
     {
         await _roundGate.WaitAsync(ct).ConfigureAwait(false);
         try
         {
             ct.ThrowIfCancellationRequested();
-            if (_phase is SubmissionSyncPhase.Confirmed or SubmissionSyncPhase.Blocked)
+            if (_phase == SubmissionSyncPhase.Confirmed || _phase == SubmissionSyncPhase.Blocked &&
+                (!_allowFixedAfterProgressBlock || !runtime.HasFixedSubmission && runtime.Answers?.HasPendingSubmission != true))
                 return Timeout.InfiniteTimeSpan;
             // 固定答卷不恢复编辑。保留原载荷，由服务器在同一事务中核对连续保留本设备的裁决。
             if (runtime.FixedSubmission is { } fixedRecord)
@@ -148,7 +152,7 @@ public sealed class SubmissionSyncService(
             }
             if (runtime.FixedSubmission is { } record)
                 return await SyncFixedAsync(record, ct).ConfigureAwait(false);
-            return await SyncProgressAsync(ct).ConfigureAwait(false);
+            return await SyncProgressAsync(ct, combineEdits).ConfigureAwait(false);
         }
         catch (Exception error) when (error is HttpRequestException or IOException or InvalidOperationException or
             TimeoutException or OperationCanceledException or UnauthorizedAccessException or System.Data.Common.DbException or
@@ -180,7 +184,8 @@ public sealed class SubmissionSyncService(
             if (runtime.Manager.Participation is not { } participant) return true;
             var context = new AnswerSessionContext(participant.ParticipationId, participant.EntryVersion,
                 participant.AuthorizationVersion, runtime.Manager.Descriptor?.PaperVersion ?? 0, device.DeviceId);
-            return await FlushUploadsAsync(api, storage.Store, storage.Key, context, uploads, ct).ConfigureAwait(false);
+            return await FlushUploadsAsync(api, storage.Store, storage.Key, context, uploads, ct,
+                runtime.ReviewUploadFinished).ConfigureAwait(false);
         }
         catch (Exception error) when (!ct.IsCancellationRequested && IsUploadError(error))
         {
@@ -222,13 +227,82 @@ public sealed class SubmissionSyncService(
         InvalidOperationException or TimeoutException or OperationCanceledException or UnauthorizedAccessException or
         System.Data.Common.DbException or System.Text.Json.JsonException;
 
+    public sealed record RecoveryResult(IReadOnlyList<SubmissionReceipt> Receipts, bool Retry, string Message);
+
+    public static async Task<RecoveryResult> RecoverFixedSubmissionsAsync(IStudentApi api, ILocalStateStore store,
+        DeviceRecord device, StudentSessionResult session, CancellationToken ct)
+    {
+        var receipts = new List<SubmissionReceipt>();
+        if (device.ServerId is not { Length: > 0 } serverId || device.DeviceId != session.DeviceId ||
+            store is not ISubmissionReceiptStore receiptStore) return new(receipts, false, string.Empty);
+        var retry = false;
+        var confirmed = 0;
+        string? problem = null;
+        foreach (var examId in session.ExamIds)
+        {
+            ct.ThrowIfCancellationRequested();
+            var candidateId = session.CandidateIdsByExam is { } ids ? ids.GetValueOrDefault(examId) : session.Candidate.CandidateId;
+            if (string.IsNullOrWhiteSpace(candidateId)) continue;
+            var key = new LocalStateKey(serverId, examId, candidateId);
+            try
+            {
+                var record = await store.LoadFixedSubmissionAsync(key, ct).ConfigureAwait(false);
+                if (record is null || record.DeviceId != device.DeviceId) continue;
+                if (record.Receipt is not null && record.ConfirmedServerEpoch > 0 && record.ConfirmedServerEpoch >= device.ServerEpoch)
+                {
+                    receipts.Add(record.ReceiptChanges.LastOrDefault()?.Receipt ?? record.Receipt);
+                    continue;
+                }
+                // Sending the original immutable request lets the current primary both restore a missing
+                // submission and compare the actual saved answers after checking the device's authorization.
+                var response = await api.SubmitFinalAnswersAsync(FixedRequest(record, examId, candidateId, reconcile: true), ct)
+                    .ConfigureAwait(false);
+                if (response is not { IsSuccess: true, Result: { } receipt })
+                {
+                    var temporary = response?.Error is null or { Retryable: true } or { Code: ErrorCodes.NotFound or ErrorCodes.ServiceRecovering };
+                    retry |= temporary;
+                    problem ??= $"考试 {examId} 的固定答卷已保留。{response?.Error?.Message ?? "服务器暂不可用。"}" +
+                        (temporary ? "系统将重试。" : "请联系考务人员核对。");
+                    continue;
+                }
+                if (response.ServerId != serverId || response.ServerEpoch < Math.Max(1, device.ServerEpoch) ||
+                    receipt.MatchedAnswerVersion != record.AnswerVersion ||
+                    !SubmissionReceiptValidation.Matches(receipt, record, examId, candidateId))
+                {
+                    problem ??= $"考试 {examId} 的回执未能核对原答卷内容或服务器代次，原件已保留，请联系考务人员。";
+                    continue;
+                }
+                var saved = await receiptStore.SaveSubmissionReceiptAsync(key, receipt, response.ServerEpoch, ct).ConfigureAwait(false);
+                if (!saved.Succeeded)
+                {
+                    retry = true;
+                    problem ??= $"考试 {examId} 的回执尚未保存在本机。{saved.Error}";
+                    continue;
+                }
+                receipts.Add(receipt with { MatchedAnswerVersion = null });
+                confirmed++;
+            }
+            catch (Exception error) when (error is InvalidDataException or FormatException or ArgumentException)
+            {
+                problem ??= $"考试 {examId} 的本机恢复记录不完整或与原答卷不一致，请联系考务人员核对。";
+            }
+            catch (Exception error) when (!ct.IsCancellationRequested && IsUploadError(error))
+            {
+                retry = true;
+                problem ??= $"考试 {examId} 的固定答卷尚未完成核对，系统将在网络或本机存储恢复后重试。";
+            }
+        }
+        return new(receipts, retry, problem ?? (confirmed == 0 ? string.Empty : $"已在当前服务器核对并保存 {confirmed} 份交卷回执。"));
+    }
+
     /// <summary>
     /// 发件箱补报：失焦事件批量上报（按事件幂等），复核确认逐版本上报（按版本幂等）。
     /// 明确的不可重试拒绝视为服务端终态：删除记录不再重发；临时失败保留待下轮。
     /// 返回是否仍有未确认记录。
     /// </summary>
     private static async Task<bool> FlushUploadsAsync(IStudentApi api, ILocalStateStore store, LocalStateKey key,
-        AnswerSessionContext context, IReadOnlyList<PendingUploadRecord> uploads, CancellationToken ct)
+        AnswerSessionContext context, IReadOnlyList<PendingUploadRecord> uploads, CancellationToken ct,
+        Action<long,string?>? reviewFinished = null)
     {
         async Task DeleteUploadQuietlyAsync(string id)
         {
@@ -300,15 +374,36 @@ public sealed class SubmissionSyncService(
                 await DeleteUploadQuietlyAsync(item.ItemId).ConfigureAwait(false);
                 continue;
             }
+            var bindingChanged = payload.ParticipationId is not null &&
+                (payload.ParticipationId != context.ParticipationId || payload.DeviceId != context.DeviceId ||
+                 payload.EntryVersion != context.EntryVersion || payload.AuthorizationVersion != context.AuthorizationVersion);
+            if (bindingChanged)
+            {
+                await FinishReviewAsync("参试授权已变化，原设备的复核记录保留在本机。");
+                continue;
+            }
             var request = new Exam.Contracts.Versioning.ConfirmPaperReviewRequest(
                 key.ExamId, context.ParticipationId, payload.PaperVersion, payload.RequestId,
                 context.DeviceId!, context.EntryVersion, context.AuthorizationVersion);
             var response = await api.ConfirmPaperReviewAsync(
                 key.ExamId, context.ParticipationId, request, ct).ConfigureAwait(false);
-            if (response is { IsSuccess: true } || IsDefinitiveRejection(response?.Error))
-                await DeleteUploadQuietlyAsync(item.ItemId).ConfigureAwait(false);
+            if (response is { IsSuccess: true, Result: { } result } && result.ExamId == key.ExamId &&
+                result.Participants is { } participants && participants.TryGetValue(context.ParticipationId, out var participant) &&
+                participant is not null && participant.ParticipantId == context.ParticipationId &&
+                participant.InstalledPaperVersion == payload.PaperVersion &&
+                participant.PaperUpdateState == Exam.Contracts.Versioning.PaperUpdateState.Updated)
+                await FinishReviewAsync(null);
+            else if (IsDefinitiveRejection(response?.Error))
+                await FinishReviewAsync(response!.Error!.Code);
             else
                 return true;
+
+            async Task FinishReviewAsync(string? error)
+            {
+                var saved = await store.FinishPaperReviewUploadAsync(key, item.ItemId, payload.PaperVersion, error, ct)
+                    .ConfigureAwait(false);
+                if (saved.Succeeded) reviewFinished?.Invoke(payload.PaperVersion, error);
+            }
         }
 
         return await store.LoadUploadsAsync(key, 1, ct).ConfigureAwait(false) is { Count: > 0 };
@@ -317,7 +412,7 @@ public sealed class SubmissionSyncService(
     private static bool IsDefinitiveRejection(ApiError? error) =>
         error is { Retryable: false } && error.Code != ErrorCodes.ServiceRecovering;
 
-    private async Task<TimeSpan> SyncProgressAsync(CancellationToken ct)
+    private async Task<TimeSpan> SyncProgressAsync(CancellationToken ct, bool combineEdits)
     {
         var answers = runtime.Answers;
         if (runtime.IsPaperUpdateInProgress) return TimeSpan.FromSeconds(1);
@@ -327,8 +422,18 @@ public sealed class SubmissionSyncService(
             SetPhase(SubmissionSyncPhase.Idle, "当前没有可上报的答题进度。");
             return RetryInterval;
         }
+        lock (_sync)
+        {
+            if (combineEdits && _progressChangedAt is { } changed)
+            {
+                var remaining = TimeSpan.FromMilliseconds(400) - _time.GetElapsedTime(changed);
+                if (remaining > TimeSpan.Zero) return remaining;
+            }
+            _progressChangedAt = null;
+        }
         // 同一 SQLite 事务验证身份、版本、答案和导航；不用多个可能跨版本的属性读拼装载荷。
-        var snapshot = await runtime.LoadPendingSnapshotAsync(ct).ConfigureAwait(false);
+        var snapshot = _syncedSnapshot is { } previous && answers.PublicProgressVersion <= previous.AnswerVersion
+            ? previous : await runtime.LoadPendingSnapshotAsync(ct).ConfigureAwait(false);
         if (answers.Status != AnswerSessionStatus.Active || runtime.HasFixedSubmission || runtime.Manager.ExamEnded)
             return TimeSpan.Zero;
         if (runtime.IsPaperUpdateInProgress ||
@@ -345,7 +450,7 @@ public sealed class SubmissionSyncService(
         // 复焦只触发原答案快照的幂等核对，不伪造同版本新写入，也不宣称已保存失焦事件。
         var focusRevision = focus?.Revision ?? 0;
         var focusChanged = focus is not null && focusRevision != _observedFocusRevision;
-        if (_syncedRequestId == snapshot.RequestId && !focusChanged)
+        if (_syncedSnapshot?.RequestId == snapshot.RequestId && !focusChanged)
         {
             var remaining = ProgressInterval - _time.GetElapsedTime(_syncedAt);
             if (remaining > TimeSpan.Zero) return remaining;
@@ -363,14 +468,14 @@ public sealed class SubmissionSyncService(
                 saved.CurrentQuestionId != request.CurrentQuestionId || saved.LastSyncedAt == default ||
                 saved.Answers is null || !SameAnswers(request.Answers, saved.Answers))
                 return await BlockAsync("服务器返回的进度与本次可靠快照不一致，已停止自动写入并保留原记录。");
-            _syncedRequestId = snapshot.RequestId;
+            _syncedSnapshot = snapshot;
             _syncedAt = _time.GetTimestamp();
             _observedFocusRevision = focusRevision; // 不把等待回执期间的新失焦算作已处理。
             SetPhase(SubmissionSyncPhase.Progressing,
                 $"答题进度已由服务器确认（版本 {saved.AnswerVersion}）；每 60 秒重报原快照，新修改及时上报。");
             return ProgressInterval;
         }
-        return await HandleErrorAsync(response?.Error, "进度尚未同步").ConfigureAwait(false);
+        return await HandleErrorAsync(response?.Error, "进度尚未同步", progress: true).ConfigureAwait(false);
     }
 
     private async Task<TimeSpan> SyncFixedAsync(FixedSubmissionRecord record, CancellationToken ct)
@@ -380,55 +485,64 @@ public sealed class SubmissionSyncService(
             record.PaperVersion < 1 || record.DeviceId != device.DeviceId)
             return await BlockAsync("原固定答卷的身份或请求标识不完整，不能生成替代身份上传，请联系考务人员。");
         if (_receiptToSave is { } pendingReceipt)
-            return await AcceptReceiptAsync(pendingReceipt, record, ct).ConfigureAwait(false);
+            return await AcceptReceiptAsync(pendingReceipt, _receiptToSaveEpoch, record, ct).ConfigureAwait(false);
 
         SetPhase(SubmissionSyncPhase.Uploading, "正在上传原固定答卷并等待服务器持久化回执……");
-        var request = new SubmitFinalAnswersRequest(record.RequestId, record.SubmissionId,
-            runtime.Manager.ExamId, runtime.Manager.CandidateId, record.ParticipationId, record.EntryVersion,
-            record.DeviceId, record.AuthorizationVersion, record.PaperVersion, record.FrozenAnswers);
+        var request = FixedRequest(record, runtime.Manager.ExamId, runtime.Manager.CandidateId);
         var response = await api.SubmitFinalAnswersAsync(request, ct).ConfigureAwait(false);
         if (response is { IsSuccess: true, Result: { } receipt })
-            return await AcceptReceiptAsync(receipt, record, ct).ConfigureAwait(false);
-        if (response?.Error?.Code is ErrorCodes.AlreadySubmitted or ErrorCodes.VersionConflict or ErrorCodes.NotFound)
+            return await AcceptReceiptAsync(receipt, response.ServerEpoch, record, ct).ConfigureAwait(false);
+        if (response?.Error?.Code == ErrorCodes.AlreadySubmitted)
         {
             SetPhase(SubmissionSyncPhase.Uploading, "正在查询并核对服务器原回执……");
             var found = await api.GetSubmissionReceiptAsync(record.ParticipationId, record.EntryVersion,
                 record.DeviceId, record.AuthorizationVersion, ct).ConfigureAwait(false);
             if (found is { IsSuccess: true, Result: { } original })
-                return await AcceptReceiptAsync(original, record, ct).ConfigureAwait(false);
+                return await AcceptReceiptAsync(original, 0, record, ct).ConfigureAwait(false);
             // 临时查询失败不等于发现不同答卷，必须保留原请求继续退避。
             return await HandleErrorAsync(found?.Error, "尚未取得可核对的原回执").ConfigureAwait(false);
         }
         return await HandleErrorAsync(response?.Error, "尚未取得交卷回执").ConfigureAwait(false);
     }
 
-    private async Task<TimeSpan> AcceptReceiptAsync(SubmissionReceipt receipt, FixedSubmissionRecord record, CancellationToken ct)
+    private static SubmitFinalAnswersRequest FixedRequest(FixedSubmissionRecord record, string examId, string candidateId,
+        bool reconcile = false) => new(record.RequestId!, record.SubmissionId, examId, candidateId, record.ParticipationId!,
+            record.EntryVersion, record.DeviceId!, record.AuthorizationVersion, record.PaperVersion, record.FrozenAnswers)
+        { AnswerVersion = record.AnswerVersion, ReconcileReceipt = reconcile };
+
+    private async Task<TimeSpan> AcceptReceiptAsync(SubmissionReceipt receipt, long epoch, FixedSubmissionRecord record, CancellationToken ct)
     {
-        if (!SubmissionReceiptValidation.Matches(receipt, record, runtime.Manager.ExamId, runtime.Manager.CandidateId))
+        if (!SubmissionReceiptValidation.Matches(receipt, record, runtime.Manager.ExamId, runtime.Manager.CandidateId) ||
+            receipt.MatchedAnswerVersion is { } version && version != record.AnswerVersion)
             return await BlockAsync("服务器回执与原考试、考生、参加考试、提交或试卷版本不一致，已停止自动重试；原答卷保留，请人工核对。");
         _receiptToSave = receipt;
-        var saved = await runtime.SaveSubmissionReceiptAsync(receipt, ct).ConfigureAwait(false);
+        _receiptToSaveEpoch = epoch;
+        var saved = await runtime.SaveSubmissionReceiptAsync(receipt, epoch, ct).ConfigureAwait(false);
         if (!saved.Succeeded) return ScheduleRetry("服务器已收卷，但原回执尚未可靠保存在本机；正在重试保存");
-        _confirmedReceipt = receipt;
+        _confirmedReceipt = receipt with { MatchedAnswerVersion = null };
         _receiptToSave = null;
         SetPhase(SubmissionSyncPhase.Confirmed, $"交卷成功：服务器回执 {receipt.ReceiptId} 已确认并保留。");
         return Timeout.InfiniteTimeSpan;
     }
 
-    private async Task<TimeSpan> HandleErrorAsync(ApiError? error, string context)
+    private async Task<TimeSpan> HandleErrorAsync(ApiError? error, string context, bool progress = false)
     {
         if (error?.Code == ErrorCodes.AuthorizationRevoked)
         {
             await runtime.RevokeSubmissionAuthorizationAsync().ConfigureAwait(false);
             return await BlockAsync("服务器已撤销当前设备授权，已停止作答和自动上传；原答卷保留，请联系考务人员。");
         }
+        if (!progress && error?.Code == ErrorCodes.NotFound)
+            return ScheduleRetry("服务器暂未找到原参试或回执，原固定答卷已保留；请联系考务人员，恢复后将继续补交");
         if (error is not null && !error.Retryable && error.Code != ErrorCodes.ServiceRecovering)
-            return await BlockAsync($"{context}（{error.Message}）；自动写入已停止，原记录保留，请联系考务人员。");
+            return await BlockAsync($"{context}（{error.Message}）；原记录保留，请联系考务人员。",
+                allowFixed: progress && error.Code is (ErrorCodes.VersionConflict or ErrorCodes.AlreadySubmitted or ErrorCodes.NotFound));
         return ScheduleRetry($"{context}（{error?.Message ?? "服务器暂不可用"}）");
     }
 
-    private async Task<TimeSpan> BlockAsync(string message)
+    private async Task<TimeSpan> BlockAsync(string message, bool allowFixed = false)
     {
+        _allowFixedAfterProgressBlock = allowFixed;
         if (runtime.Answers is { } answers) await answers.SuspendAsync(message).ConfigureAwait(false);
         SetPhase(SubmissionSyncPhase.Blocked, message);
         return Timeout.InfiniteTimeSpan;
@@ -447,10 +561,12 @@ public sealed class SubmissionSyncService(
     {
         lock (_sync)
         {
-            var state = (runtime.Answers?.AnswerVersion ?? 0, runtime.Answers?.Status ?? AnswerSessionStatus.NotStarted,
+            var state = (runtime.Answers?.PublicProgressVersion ?? 0, runtime.Answers?.Status ?? AnswerSessionStatus.NotStarted,
                 runtime.HasFixedSubmission, runtime.Manager.ExamEnded,
                 runtime.Manager.CurrentPhase == ExamPackageManager.Phase.Revoked);
             if (_disposed || state == _observedState) return;
+            if (state.Item1 != _observedState.Version && state.Item2 == AnswerSessionStatus.Active && !state.Item3)
+                _progressChangedAt ??= _time.GetTimestamp();
             _observedState = state;
             if (_wake.CurrentCount == 0) _wake.Release();
         }

@@ -38,6 +38,16 @@ public sealed class StudentSession : ObservableObject
     private SessionCandidate? _candidate;
     private bool _isActivated;
     private string _presenceStatus = string.Empty;
+    private string _submissionRecoveryStatus = string.Empty;
+    public string SubmissionRecoveryStatus
+    {
+        get => _submissionRecoveryStatus;
+        internal set
+        {
+            if (SetProperty(ref _submissionRecoveryStatus, value)) OnPropertyChanged(nameof(HasSubmissionRecoveryStatus));
+        }
+    }
+    public bool HasSubmissionRecoveryStatus => !string.IsNullOrEmpty(SubmissionRecoveryStatus);
     public string PresenceStatus { get => _presenceStatus; set => SetProperty(ref _presenceStatus, value); }
     private readonly HashSet<string> _submittedExams = new(StringComparer.Ordinal);
 
@@ -121,6 +131,7 @@ public sealed class StudentSession : ObservableObject
 
         _submittedExams.Clear();
         LoginResult = result;
+        SubmissionRecoveryStatus = string.Empty;
         Candidate = new SessionCandidate(result.Candidate, result.SessionId);
         OnPropertyChanged(nameof(LoginResult));
     }
@@ -134,6 +145,7 @@ public sealed class StudentSession : ObservableObject
         }
 
         LoginResult = null;
+        SubmissionRecoveryStatus = string.Empty;
         Candidate = null;
         _submittedExams.Clear();
         OnPropertyChanged(nameof(LoginResult));
