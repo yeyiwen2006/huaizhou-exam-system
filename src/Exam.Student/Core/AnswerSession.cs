@@ -59,6 +59,7 @@ public sealed class AnswerSession
     private LocalStateKey? _key;
     private AnswerSessionContext? _context;
     private AnswerStateRecord? _reliable;
+    private long _publicProgressVersion;
     private PendingWrite? _pendingWrite;
     private PendingWrite? _paperUpdateRetry;
     private bool _paperUpdateUncertain;
@@ -72,7 +73,7 @@ public sealed class AnswerSession
     private int _suspendRequested;
     private int _schedulePauseRequested;
 
-    private sealed record PendingWrite(AnswerStateRecord State, PendingSnapshot Snapshot);
+    private sealed record PendingWrite(AnswerStateRecord State, PendingSnapshot Snapshot, bool PrivateMarkOnly = false);
 
     public AnswerSession(ILocalStateStore store, TimeProvider? timeProvider = null, PaperStructure? paper = null,
         AuthorizedAnswerRecovery? recovery = null, Func<CancellationToken, Task>? completeRecovery = null)
@@ -95,6 +96,7 @@ public sealed class AnswerSession
         _status;
 
     public long AnswerVersion => _reliable?.AnswerVersion ?? 0;
+    internal long PublicProgressVersion => Interlocked.Read(ref _publicProgressVersion);
     public long PaperVersion => _reliable?.PaperVersion ?? 0;
     public bool HasPendingPaperUpdate => _paperUpdateRetry is not null || _paperUpdateUncertain;
     public string? CurrentQuestionId => _reliable?.CurrentQuestionId;
@@ -192,7 +194,12 @@ public sealed class AnswerSession
             if (saved is not null)
             {
                 _reliable = FreezeState(saved);
-                if (saved.PaperVersion == context.PaperVersion && _replacedAuthorization is null)
+                Interlocked.Exchange(ref _publicProgressVersion, saved.AnswerVersion);
+                if (progress is not null && progress.AnswerVersion == saved.AnswerVersion &&
+                    !PersistedProgress.SameAnswerContent(progress.Answers, saved.Answers))
+                    return DenyRestore("同一答案版本的服务器记录与本机内容不一致，已保留两端记录，请联系考务人员。");
+                var restoreServer = progress is not null && progress.AnswerVersion > saved.AnswerVersion;
+                if (!restoreServer && saved.PaperVersion == context.PaperVersion && _replacedAuthorization is null)
                 {
                     if (!await CompleteRecoveryAsync(ct).ConfigureAwait(false))
                         return new RestoreResult(Status, LastError!);
@@ -200,7 +207,8 @@ public sealed class AnswerSession
                     return new RestoreResult(Status, "已恢复最后成功保存的本地状态，并核对当前服务器授权。");
                 }
                 _pendingWrite = BuildPending(checked(Math.Max(saved.AnswerVersion, progress?.AnswerVersion ?? 0) + 1),
-                    saved.Answers, saved.Marks, saved.CurrentQuestionId);
+                    restoreServer ? progress!.Answers : saved.Answers, saved.Marks,
+                    restoreServer ? progress!.CurrentQuestionId : saved.CurrentQuestionId);
             }
             else
             {
@@ -247,7 +255,8 @@ public sealed class AnswerSession
         {
             var marks = new HashSet<string>(state.Marks, StringComparer.Ordinal);
             if (!marks.Remove(questionId)) marks.Add(questionId);
-            return BuildPending(checked(state.AnswerVersion + 1), state.Answers, marks, state.CurrentQuestionId);
+            return BuildPending(checked(state.AnswerVersion + 1), state.Answers, marks, state.CurrentQuestionId)
+                with { PrivateMarkOnly = true };
         }, ct);
     }
 
@@ -357,6 +366,7 @@ public sealed class AnswerSession
         _context = context;
         if (newStructure is not null) _paper = FreezeStructure(newStructure);
         _reliable = pending.State;
+        Interlocked.Exchange(ref _publicProgressVersion, pending.State.AnswerVersion);
         _paperUpdateRetry = null;
         _status = AnswerSessionStatus.Active;
         LastError = null;
@@ -442,6 +452,7 @@ public sealed class AnswerSession
         }
         _reliable = pending.State;
         _replacedAuthorization = null;
+        if (!pending.PrivateMarkOnly) Interlocked.Exchange(ref _publicProgressVersion, pending.State.AnswerVersion);
         _pendingWrite = null;
         if (!await CompleteRecoveryAsync(ct).ConfigureAwait(false)) return ChangeFailure(LastError!);
         _status = AnswerSessionStatus.Active;

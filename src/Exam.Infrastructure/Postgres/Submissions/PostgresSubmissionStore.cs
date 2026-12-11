@@ -206,7 +206,9 @@ public sealed class PostgresSubmissionStore : ISubmissionStore
 
             // 旧版本服务可能已经拒绝过同一份固定答卷。当前连续保留原设备的裁决
             // 允许重新核对该拒绝；成功回执与其他结果仍按原请求重放。
-            if (replay.Value.Result.Status != SubmissionPersistenceStatus.AuthorizationRevoked)
+            if (!request.ReconcileReceipt && replay.Value.Result.Status is not (SubmissionPersistenceStatus.AuthorizationRevoked
+                or SubmissionPersistenceStatus.ParticipationNotFound or SubmissionPersistenceStatus.InvalidState) &&
+                !(request.AnswerVersion.HasValue && replay.Value.Result.Status == SubmissionPersistenceStatus.VersionConflict))
             {
                 await transaction.CommitAsync(cancellationToken);
                 return replay.Value.Result.Status is SubmissionPersistenceStatus.Saved or
@@ -269,7 +271,9 @@ public sealed class PostgresSubmissionStore : ISubmissionStore
                         SubmissionPersistenceStatus.InvalidState,
                         null);
                 }
-                else if (request.PaperVersion > authorization.CurrentPaperVersion)
+                else if (request.PaperVersion > authorization.CurrentPaperVersion ||
+                    SubmissionPolicy.ConflictsWithProgress(request,
+                        await FindProgressAsync(connection, transaction, request.ParticipationId, false, cancellationToken)))
                 {
                     result = new SubmissionPersistenceResult(
                         SubmissionPersistenceStatus.VersionConflict,
@@ -296,7 +300,7 @@ public sealed class PostgresSubmissionStore : ISubmissionStore
                         request.PaperVersion,
                         PersistedProgress.FreezeAnswers(request.FrozenAnswers),
                         persistedAt,
-                        receipt);
+                         receipt) { AnswerVersion = request.AnswerVersion };
 
                     await InsertSubmissionAsync(connection, transaction, submission, cancellationToken);
                     await MarkParticipationSubmittedAsync(
@@ -318,6 +322,12 @@ public sealed class PostgresSubmissionStore : ISubmissionStore
 
         if (replay is not null)
         {
+            // A later device decision can deny recovery while the original successful receipt remains immutable.
+            if (replay.Value.Result.Submission is not null && result.Submission is null)
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return result;
+            }
             await using var update = new NpgsqlCommand("""
                 UPDATE exam.submission_idempotency SET result_payload = @result
                  WHERE request_id = @request_id;
@@ -364,7 +374,7 @@ public sealed class PostgresSubmissionStore : ISubmissionStore
         const string sql = """
             SELECT submission_id, exam_id, candidate_id, participation_id, device_id,
                    authorization_version, paper_version, frozen_answers, received_at,
-                   receipt_id, grading_version
+                   receipt_id, grading_version, answer_version
               FROM exam.final_submissions
              WHERE participation_id = @participation_id;
             """;
@@ -439,7 +449,7 @@ public sealed class PostgresSubmissionStore : ISubmissionStore
         const string sql = """
             SELECT submission_id, exam_id, candidate_id, participation_id, device_id,
                    authorization_version, paper_version, frozen_answers, received_at,
-                   receipt_id, grading_version
+                   receipt_id, grading_version, answer_version
               FROM exam.final_submissions
              WHERE exam_id = @exam_id AND candidate_id = @candidate_id;
             """;
@@ -459,7 +469,7 @@ public sealed class PostgresSubmissionStore : ISubmissionStore
         const string sql = """
             SELECT submission_id, exam_id, candidate_id, participation_id, device_id,
                    authorization_version, paper_version, frozen_answers, received_at,
-                   receipt_id, grading_version
+                   receipt_id, grading_version, answer_version
               FROM exam.final_submissions
              WHERE submission_id = @submission_id OR (exam_id = @exam_id AND candidate_id = @candidate_id)
              ORDER BY (submission_id = @submission_id) DESC
@@ -552,11 +562,11 @@ public sealed class PostgresSubmissionStore : ISubmissionStore
             INSERT INTO exam.final_submissions
                 (submission_id, exam_id, candidate_id, participation_id, device_id,
                  authorization_version, paper_version, frozen_answers, received_at,
-                 receipt_id, grading_version)
+                 receipt_id, grading_version, answer_version)
             VALUES
                 (@submission_id, @exam_id, @candidate_id, @participation_id, @device_id,
                  @authorization_version, @paper_version, @frozen_answers, @received_at,
-                 @receipt_id, @grading_version);
+                 @receipt_id, @grading_version, @answer_version);
             """;
         await using var command = new NpgsqlCommand(sql, connection, transaction);
         command.Parameters.AddWithValue("submission_id", NpgsqlDbType.Text, submission.SubmissionId);
@@ -569,6 +579,7 @@ public sealed class PostgresSubmissionStore : ISubmissionStore
             NpgsqlDbType.Bigint,
             submission.AuthorizationVersion);
         command.Parameters.AddWithValue("paper_version", NpgsqlDbType.Bigint, submission.PaperVersion);
+        AddNullable(command, "answer_version", NpgsqlDbType.Bigint, submission.AnswerVersion);
         command.Parameters.AddWithValue(
             "frozen_answers",
             NpgsqlDbType.Jsonb,
@@ -785,7 +796,7 @@ public sealed class PostgresSubmissionStore : ISubmissionStore
             reader.GetInt64(6),
             PersistedProgress.FreezeAnswers(answers),
             receivedAt,
-            receipt);
+            receipt) { AnswerVersion = reader.IsDBNull(11) ? null : reader.GetInt64(11) };
     }
 
     private static bool IsAuthorized(SyncProgressRequest request, AuthorizationRow authorization) =>

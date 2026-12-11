@@ -77,10 +77,15 @@ public sealed partial class AdminApiClient
     public async Task<MonitoringSnapshot> GetMonitoringSnapshotAsync(string examId, CancellationToken ct = default)
     {
         var result = await SendAsync<MonitoringSnapshot>(HttpMethod.Get,
-            "api/v1/exams/" + Uri.EscapeDataString(examId) + "/monitoring", null, ct);
+            "api/v1/exams/" + Uri.EscapeDataString(examId) + "/monitoring?compact=true", null, ct);
         RequireMonitoringSnapshot(examId, result);
         return result;
     }
+
+    public Task<MonitoringAnswerDetail> GetMonitoringAnswersAsync(string examId, string participationId) =>
+        SendAsync<MonitoringAnswerDetail>(HttpMethod.Get,
+            $"api/v1/exams/{Uri.EscapeDataString(examId)}/monitoring/{Uri.EscapeDataString(participationId)}/answers",
+            null, CancellationToken.None);
 
     /// <summary>
     /// 返回前校验完毕：本客户端按考试**整取**快照（从不传 roomGroupId/query），因此人数、未回收名单与参试列表互相自洽；
@@ -98,7 +103,7 @@ public sealed partial class AdminApiClient
             !Enum.IsDefined(result.Lifecycle) || result.ActualRosterVersion < 0 ||
             result.ActualCount < 0 || result.CollectedCount < 0 || result.CollectedCount > result.ActualCount ||
             result.Participants.Count != result.ActualCount ||
-            result.Uncollected.Count != result.ActualCount - result.CollectedCount)
+            (result.UncollectedParticipantIds?.Count ?? result.Uncollected.Count) != result.ActualCount - result.CollectedCount)
             throw Invalid();
 
         var byId = new Dictionary<string, MonitoringParticipant>(StringComparer.Ordinal);
@@ -116,6 +121,13 @@ public sealed partial class AdminApiClient
         if (result.CollectedCount != result.Participants.Count(item => item.ReceiptId is not null))
             throw Invalid();
         var uncollected = new HashSet<string>(StringComparer.Ordinal);
+        if (result.UncollectedParticipantIds is { } ids)
+        {
+            if (result.Uncollected.Count != 0) throw Invalid();
+            foreach (var id in ids)
+                if (string.IsNullOrWhiteSpace(id) || !byId.TryGetValue(id, out var row) ||
+                    row.ReceiptId is not null || !uncollected.Add(id)) throw Invalid();
+        }
         foreach (var participant in result.Uncollected)
         {
             if (!IsWellFormed(participant) || participant.BusinessState == ParticipationBusinessState.NotParticipating ||

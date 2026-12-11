@@ -7,6 +7,9 @@ namespace Exam.Contracts.Administration;
 
 public sealed record MonitoringCommand(string EventId,CommandEventType EventType,long StateVersion,
     string Confirmation,DateTimeOffset CreatedAt,DateTimeOffset? AcknowledgedAt,bool CanResend);
+public sealed record MonitoringAnswerDetail(string ExamId, string ParticipationId, long EntryVersion,
+    long AuthorizationVersion, DateTimeOffset AsOf, bool Submitted, IReadOnlyDictionary<string, AnswerValue> Answers,
+    IReadOnlyList<PaperQuestionStructure> Questions);
 public sealed record ConflictDevice(string DeviceId,string ClientNumber,string RoomGroupName,
     DeviceConnectionState ConnectionState,DateTimeOffset? LastCommunicationAt,bool IsAuthorized,
     long AnswerVersion,string Page)
@@ -25,6 +28,8 @@ public sealed record MonitoringParticipant(string ParticipationId,string Candida
     int? CurrentQuestionNo = null)
 {
     public IReadOnlyList<string>? CurrentOptionIds { get; init; }
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public int? AnsweredCount { get; init; }
 }
 public sealed record MonitoringSnapshot(string ExamId,DateTimeOffset AsOf,VersionVector Versions,
     ExamLifecycle Lifecycle,long ActualRosterVersion,int ActualCount,int CollectedCount,
@@ -32,5 +37,7 @@ public sealed record MonitoringSnapshot(string ExamId,DateTimeOffset AsOf,Versio
 {
     // These students need a device decision before re-entry. They have no submission to collect.
     public IReadOnlyList<MonitoringParticipant> WithdrawnDeviceConflicts { get; init; } = [];
+    [System.Text.Json.Serialization.JsonIgnore(Condition = System.Text.Json.Serialization.JsonIgnoreCondition.WhenWritingNull)]
+    public IReadOnlyList<string>? UncollectedParticipantIds { get; init; }
     public IEnumerable<MonitoringParticipant> OperatorRows() => Participants.Concat(WithdrawnDeviceConflicts);
 }

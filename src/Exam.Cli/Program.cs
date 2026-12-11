@@ -169,6 +169,7 @@ internal static partial class ExamCli
         Console.WriteLine();
         Console.WriteLine("管理选项：--management-url HTTPS_URL --server-id ID --node-id ID；写操作用 --input FILE|-，operation/cancel 用 --request-id ID。");
         Console.WriteLine("备份资料：management backup-info --source-directory 服务器备份目录；检查失败时 stdout 保留诊断结果，退出码仍为非零。");
+        Console.WriteLine("  management backup-verify             单独核验服务器配置中选定的备份及标识");
         Console.WriteLine("也可用 EXAM_MANAGEMENT_URL、EXAM_SERVER_ID、EXAM_NODE_ID；先执行 management login 用考务账号登录服务器管理。");
         Console.WriteLine();
         Console.WriteLine("考务身份来自 login 保存的会话（也可用 EXAM_OPERATOR_TOKEN 指定会话令牌）；设备身份只从 EXAM_DEVICE_ID 和");

@@ -165,7 +165,9 @@ public sealed class ScmWindowsServiceControl : IWindowsServiceControl, IWindowsS
     private const uint ServiceStop = 0x0020;
     private const uint ServiceControlStop = 0x00000001;
 
-    public string GetBinaryPath(string serviceName)
+    public string GetBinaryPath(string serviceName) => GetBinaryPath(serviceName, allowAutomatic: false);
+
+    public string GetBinaryPath(string serviceName, bool allowAutomatic)
     {
         using var service = Open(serviceName, 0x0001); // SERVICE_QUERY_CONFIG, read-only.
         if (QueryServiceConfig(service, IntPtr.Zero, 0, out var required) ||
@@ -177,8 +179,8 @@ public sealed class ScmWindowsServiceControl : IWindowsServiceControl, IWindowsS
             if (!QueryServiceConfig(service, buffer, required, out _))
                 throw new Win32Exception(Marshal.GetLastWin32Error());
             var config = Marshal.PtrToStructure<ServiceConfigurationNative>(buffer);
-            if (config.StartType != 3 || config.ServiceType != 0x10)
-                throw new Win32Exception("恢复服务必须为手动启动的独立进程服务。");
+            if ((config.StartType != 3 && !(allowAutomatic && config.StartType == 2)) || config.ServiceType != 0x10)
+                throw new Win32Exception(allowAutomatic ? "数据库须为手动或自动启动的独立进程服务。" : "恢复服务必须为手动启动的独立进程服务。");
             return Marshal.PtrToStringUni(config.BinaryPath) ?? throw new Win32Exception("服务启动命令缺失。");
         }
         finally { Marshal.FreeHGlobal(buffer); }

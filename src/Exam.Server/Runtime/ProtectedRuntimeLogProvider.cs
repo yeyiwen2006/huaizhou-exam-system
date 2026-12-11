@@ -2,7 +2,7 @@ using Exam.Infrastructure.ServiceManagement;
 
 namespace Exam.Server.Runtime;
 
-/// <summary>Only fixed metadata crosses into the protected file; messages and exceptions are discarded.</summary>
+/// <summary>Only fixed event metadata, cause categories and SQLSTATE reach the protected file.</summary>
 public sealed class ProtectedRuntimeLogProvider(string path) : ILoggerProvider
 {
     private readonly ProtectedRuntimeLogWriter _writer = new(path);
@@ -17,7 +17,7 @@ public sealed class ProtectedRuntimeLogProvider(string path) : ILoggerProvider
         public void Log<TState>(LogLevel logLevel, EventId eventId, TState state, Exception? exception,
             Func<TState, Exception?, string> formatter)
         {
-            if (IsEnabled(logLevel)) writer.Write(category, logLevel.ToString(), eventId.Id);
+            if (IsEnabled(logLevel)) writer.Write(category, logLevel.ToString(), eventId.Id, exception);
         }
     }
 

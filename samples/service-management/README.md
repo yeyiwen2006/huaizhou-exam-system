@@ -60,7 +60,7 @@
 
 服务配置、操作目录及备份/暂存根目录分别保护。操作目录不放其他 JSON、不经过联接点，也不放在备份材料源目录内。模板的 `version=1` 仅为合成首次配置版本，不能用于覆盖现有配置；后续保存必须读取当前版本并携带 expectedVersion。`highAvailabilityEnabled=true` 不代表已完成配对或复制，`ExamServer:ServerEpoch=1` 仅为合成部署比较值，不是当前权威代次。模板不默认启用连接切换。
 
-`Backup:StartupVerificationDirectory` 与 `Backup:StartupVerificationBackupId` 指定启动状态检测的备份及其固定标识，必须在允许备份根目录内；不能保留占位值或自动选“最新”。先通过管理备份接口创建完整备份，再由部署人员更新受保护配置中的选择并重启管理宿主（当前无动态重载）。缺少选择、摘要损坏、工具失败或标识不符均产生阻止启动的 `backup-integrity` 检查；初始化时仍可认证、查询状态和创建备份。检查不依赖业务数据库、不写恢复目标，但不证明备份新鲜度、所属服务器、WAL 连续覆盖或密钥可实际解锁，完整恢复演练仍需执行。
+`Backup:StartupVerificationDirectory` 与 `Backup:StartupVerificationBackupId` 指定允许备份根内的一次完整备份。`management backup-verify` 按这两项检查数据库备份、资源及受保护材料，输出 `backup-integrity` 和退出码。备份轮换、历史目录迁移以及尚未制作初始备份，都不会挡住普通业务启动。恢复必须核验该次请求实际选定的备份、恢复数据库与确认边界。
 
 `Recovery:WorkingRoot` 须为预建受保护目录，固定工作槽为 `slot/database`，不得与备份、暂存或原材料目录交叠。缺失原材料源目录不阻断从完整备份暂存，但新建备份仍要求原材料完整。残缺槽保留并拒绝覆盖；完整槽绑定原 requestId，不用于另一项恢复。不配置工作根时仍只返回隔离暂存。
 
@@ -95,9 +95,9 @@
 
 `deploy/postgresql` 的 Windows 归档与恢复命令使用 `powershell.exe` 的进程级 `-ExecutionPolicy Bypass` 运行固定脚本。主库 `archive_command` 调用 `Invoke-WalArchiveCommand.ps1`，由它调用同目录的 `Invoke-WalArchive.ps1`，再次核对源 WAL 与归档目标的 SHA-256，确认后才向 PostgreSQL 返回成功；脚本缺失、复制失败或内容不一致均返回失败，PostgreSQL 保留未归档段等待重试。部署时须将两个归档脚本和恢复脚本放在受保护目录，只允许管理员修改、相应 PostgreSQL 服务账户读取，不把脚本路径或归档目标交给管理请求。该参数不更改机器或用户的执行策略。
 
-可选归档重放须同时提供 `Recovery:WalArchiveDirectory`（仓库外受保护绝对目录）、`WalSystemIdentifier`（十进制集群标识）、`WalTimeline`（当前只接受原始时间线 `1`）和 `WalTargetLsn`（规范大写十六进制，如合成位置 `0/300028`）。四项均未配置时保留原基础备份恢复路径；部分缺失或无效时拒绝归档恢复，但不阻断管理认证和状态。必须配置受控 `PostgresServiceName`，不接受请求传入目录、目标或命令。目标须大于基础备份 WAL 结束位置；这是固定重放位置，**不是最新已确认状态证明**。
+可选归档重放需要同时提供 `Recovery:WalArchiveDirectory`（仓库外受保护绝对目录）、`WalSystemIdentifier`（十进制集群标识）、`WalTimeline` 和 `WalTargetLsn`（规范大写十六进制，如 `0/300028`），并配置受控的 `PostgresServiceName`。未配置归档时走基础备份恢复。目标 LSN 要晚于该备份的 WAL 结束位置。目标和基础备份必须位于同一时间线。学校已完成主备切换时，可以用新主上制作的基础备份恢复到新时间线上的位置，须保留该时间线的 `.history` 和连续 WAL。若只有旧主备份而恢复目标已跨过分叉，本工具会停止并给出原因。开放业务前仍需核对实际恢复点与已确认业务状态。
 
-该路径支持 PostgreSQL 18 的标准小端64位、8KiB WAL页格式，核对备份清单的集群标识和单一时间线，逐段核对WAL长页头的版本、集群、时间线、位置及段大小。按基础备份起始位置至目标所在段验证连续覆盖，基础备份自带段可复用；不能仅提供最后一段、`.partial` 或跨时间线历史。单次最多1024段、合计4GiB，逐文件有界流式复制和SHA-256核对，不无界扫描归档目录。段布局依据 [PostgreSQL 18 WAL声明](https://github.com/postgres/postgres/blob/REL_18_STABLE/src/include/access/xlog_internal.h)；页头和摘要只验证材料关联，完整记录CRC及重放由PostgreSQL验证。
+该路径支持 PostgreSQL 18 的标准小端 64 位、8 KiB WAL 页。基础备份和恢复目标须在同一时间线。程序核对备份清单的集群标识，从基础备份起始位置到目标所在段逐段核对 WAL 长页头的版本、集群、位置、所属时间线和段大小。基础备份自带的段可复用，`.partial` 和不连续的段无法用于恢复。单次最多 1024 段、合计 4 GiB。程序按文件流式复制并核对 SHA-256，PostgreSQL 在重放时核对完整记录的 CRC。[PostgreSQL 18 WAL 声明](https://github.com/postgres/postgres/blob/REL_18_STABLE/src/include/access/xlog_internal.h)
 
 只向停止的独立工作槽补充选定WAL，不改备份或归档原件；同名不同内容拒绝覆盖。复制前持久保存不可变 `wal-recovery-plan.json`，中断续行必须保持同一目标及文件摘要；完整后创建空 `recovery.signal` 及受保护 `wal-recovery.json`，记录原requestId/操作者/备份/工作槽、固定部署边界、备份清单摘要及各段摘要。边界改变、配置移除、信号/最终记录缺失或落盘中断均保留副本并拒绝猜测；不能手改记录解除保护。运行中的原请求只核对绑定，不重复制或启动。PostgreSQL完成恢复后会移除其实际数据目录中的信号；若实例已停止且阶段无法核实，本模块不自动重建信号重放，应保留副本并按恢复流程核对。
 

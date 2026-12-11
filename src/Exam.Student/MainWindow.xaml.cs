@@ -22,9 +22,12 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         PresenceStatus.DataContext = App.Services.Session;
-        Activated += (_, _) => App.Services.SetPresenceFocus(true);
-        Deactivated += (_, _) => App.Services.SetPresenceFocus(false);
+        Application.Current.Activated += OnApplicationActivated;
+        Application.Current.Deactivated += OnApplicationDeactivated;
     }
+
+    private void OnApplicationActivated(object? sender, EventArgs e) => App.Services.SetPresenceFocus(true);
+    private void OnApplicationDeactivated(object? sender, EventArgs e) => App.Services.SetPresenceFocus(false);
 
     protected override void OnSourceInitialized(EventArgs e)
     {
@@ -63,6 +66,8 @@ public partial class MainWindow : Window
 
     protected override void OnClosed(EventArgs e)
     {
+        Application.Current.Activated -= OnApplicationActivated;
+        Application.Current.Deactivated -= OnApplicationDeactivated;
         _kiosk?.Disable();
         _kiosk = null;
         base.OnClosed(e);

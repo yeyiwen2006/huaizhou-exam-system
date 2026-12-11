@@ -49,7 +49,7 @@ public sealed partial class ManagementOperationRunner(
         // Staged recovery and an interrupted mutation must never be bypassed by a different start id.
         if (previous is null && (kind is ManagementOperationKind.Start or ManagementOperationKind.Configure or ManagementOperationKind.Restore ||
             HighAvailability.DurableFailoverCoordinator.IsFailover(kind)) &&
-            await store.HasUnverifiedOperationsAsync(cancellationToken))
+            await store.HasUnverifiedOperationsAsync(SettleServiceAsync, cancellationToken))
             throw new DomainRuleException(ErrorCodes.ServiceRecovering, "存在待核对的本机操作或暂存恢复，禁止自动启动、修改配置或再次恢复。");
 
         var accepted = previous ?? new ManagementOperation(requestId, serverId, nodeId, actorId, kind, hash,
@@ -233,6 +233,13 @@ public sealed partial class ManagementOperationRunner(
         finally { _cancellations.TryRemove(original.RequestId, out _); _reconcilingFailover.TryRemove(original.RequestId, out _); }
     }
 
+    private async Task<bool> SettleServiceAsync(ManagementOperation operation, CancellationToken token)
+    {
+        if (operation.ServerId != serverId || operation.NodeId != nodeId) return false;
+        var observed = await ReconcileUnderLockAsync(operation, token);
+        return observed.Phase is ManagementOperationPhase.Completed or ManagementOperationPhase.Failed;
+    }
+
     private async Task<ManagementOperation> ReconcileUnderLockAsync(ManagementOperation operation, CancellationToken token)
     {
         if (reconcile is null || _executing.ContainsKey(operation.RequestId) || !NeedsReconciliation(operation))
@@ -264,15 +271,18 @@ public sealed partial class ManagementOperationRunner(
             observed.Phase == ManagementOperationPhase.Failed && observed.Error is not null &&
             (operation.FailoverPlan is null || operation.Kind == ManagementOperationKind.Rebuild &&
                 observed.FailoverFailureVerified && observed.FailoverPlan == operation.FailoverPlan);
+        var verifiedFailure = failedWithoutIntent || operation.Kind is
+            (ManagementOperationKind.Start or ManagementOperationKind.Stop or ManagementOperationKind.Configure)
+            && observed.Phase == ManagementOperationPhase.Failed && observed.Error is not null;
         if (observed.RequestId != operation.RequestId || observed.ServerId != operation.ServerId ||
             observed.NodeId != operation.NodeId || observed.ActorId != operation.ActorId || observed.Kind != operation.Kind ||
             observed.ContentHash != operation.ContentHash || observed.RequestJson != operation.RequestJson ||
             observed.RecoveryWorkingDirectory != operation.RecoveryWorkingDirectory ||
-            observed.AcceptedAt != operation.AcceptedAt || observed.Error is not null && !failedWithoutIntent ||
+            observed.AcceptedAt != operation.AcceptedAt || observed.Error is not null && !verifiedFailure ||
             (operation.Kind != ManagementOperationKind.Restore && observed.RecoveryActivation != operation.RecoveryActivation) ||
             (operation.Kind == ManagementOperationKind.Restore && observed.Phase == ManagementOperationPhase.Completed &&
              observed.Restore is not { IsolationStaged: true, RecoveryVerified: true, BusinessReady: true }) ||
-            (observed.Phase != ManagementOperationPhase.Completed && !failedWithoutIntent &&
+            (observed.Phase != ManagementOperationPhase.Completed && !verifiedFailure &&
              !(operation.Kind == ManagementOperationKind.Restore && observed.Phase == ManagementOperationPhase.Staged &&
                observed.Restore is { IsolationStaged: true, BusinessReady: false })))
             throw new InvalidOperationException("操作核对结果未保留原请求绑定。");

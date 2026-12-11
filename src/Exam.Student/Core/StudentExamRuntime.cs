@@ -89,8 +89,11 @@ public sealed partial class StudentExamRuntime(
             ? localState.LoadPendingSnapshotAsync(_localKey, ct) : Task.FromResult<PendingSnapshot?>(null);
 
     public Task<StoreWriteResult> SaveSubmissionReceiptAsync(SubmissionReceipt receipt, CancellationToken ct = default) =>
+        SaveSubmissionReceiptAsync(receipt, 0, ct);
+
+    public Task<StoreWriteResult> SaveSubmissionReceiptAsync(SubmissionReceipt receipt, long serverEpoch, CancellationToken ct = default) =>
         localState is ISubmissionReceiptStore receiptStore && _localKey is not null
-            ? receiptStore.SaveSubmissionReceiptAsync(_localKey, receipt, ct)
+            ? receiptStore.SaveSubmissionReceiptAsync(_localKey, receipt, serverEpoch, ct)
             : Task.FromResult(StoreWriteResult.Fail("本地存储尚未提供可靠回执保存，原答卷继续保留。"));
 
     public async Task RevokeSubmissionAuthorizationAsync()
@@ -168,11 +171,15 @@ public sealed partial class StudentExamRuntime(
             foreach (var review in await localState.LoadPaperUpdateReviewsAsync(_localKey, ct))
             {
                 _confirmedReviewVersions.TryAdd(review.PaperVersion, 0);
-                // 服务端闭环：重启后把已确认但尚未上报的版本补回发件箱（按版本幂等）。
-                var enqueued = await localState.EnqueueUploadAsync(_localKey, new PendingUploadRecord(
-                    $"review:{review.PaperVersion}", "review",
-                    System.Text.Json.JsonSerializer.Serialize(
-                        new ReviewConfirmationPayload(review.PaperVersion, RequestIds.New()), UploadJson)), ct);
+                if (review.ServerConfirmed || review.DeliveryError is not null)
+                {
+                    ReviewUploadFinished(review.PaperVersion, review.DeliveryError);
+                    continue;
+                }
+                _reviewDelivery.TryAdd(review.PaperVersion, "本机已保存查看记录，等待服务器确认。");
+                if (review.Delivery is not null) continue; // Saved atomically with its outbox item.
+                var enqueued = await localState.EnqueueUploadAsync(_localKey,
+                    new ReviewConfirmationPayload(review.PaperVersion, RequestIds.New()).ToUpload(), ct);
                 if (!enqueued.Succeeded)
                     _localStateError = $"复核上报记录恢复失败：{enqueued.Error}";
             }
@@ -336,9 +343,6 @@ public sealed partial class StudentExamRuntime(
                 return;
             }
 
-            // Persist the initialization intent before exposing a session that can save
-            // answers. Retry/cancellation and later key revocation must retain this evidence.
-            await Manager.MarkLocalAnswersInitializedAsync(ct);
             if (_disposed || Manager.CurrentPhase == ExamPackageManager.Phase.Revoked) return;
             if (Manager.ExamEnded)
             {
@@ -351,15 +355,18 @@ public sealed partial class StudentExamRuntime(
             if (Manager.CurrentPhase != ExamPackageManager.Phase.Unlocked) return;
             var recovery = Manager.AnswerRecovery;
             var answers = new AnswerSession(localState!, paper: _paper.Structure, recovery: recovery,
-                completeRecovery: recovery is null ? null : token => Manager.CompleteAnswerRecoveryAsync(recovery, token));
+                completeRecovery: async token =>
+                {
+                    // The first SQLite commit is durable before the journal can require it on restart.
+                    await Manager.MarkLocalAnswersInitializedAsync(token);
+                    if (recovery is not null) await Manager.CompleteAnswerRecoveryAsync(recovery, token);
+                });
             Answers = answers;
             _answerContext = context;
             answers.WriteBlocked += OnAnswerWriteBlocked;
             answers.StateSaved += OnAnswerStateSaved;
             answers.SubmissionFixed += OnSubmissionFixed;
             var restored = await answers.StartAsync(_localKey, context, ct);
-            if (restored.IsUsable && recovery is not null)
-                await Manager.CompleteAnswerRecoveryAsync(recovery, ct);
             _recoveredSubmission ??= answers.FixedSubmission;
             _localStateError = restored.IsUsable ? null : restored.Message;
             // END/revocation can arrive while SQLite recovery awaits its worker. Never let

@@ -53,13 +53,13 @@ public static class ExamApiEndpointExtensions
             CancellationToken cancellationToken) =>
         {
             var authenticatedDeviceId = ExamApiAccessMiddleware.RequireAuthenticatedDeviceId(context);
-            VersionedEncryptedResource? resource;
+            EncryptedPackageDownload? resource;
 
             if (!string.IsNullOrWhiteSpace(preparationId) && !string.IsNullOrWhiteSpace(sessionId) &&
                 string.IsNullOrWhiteSpace(participationId) && entryVersion is null &&
                 string.IsNullOrWhiteSpace(deviceId) && authorizationVersion is null)
             {
-                resource = await resources.FindForPreparationAsync(
+                resource = await resources.DownloadForPreparationAsync(
                     resourceId,
                     preparationId,
                     sessionId,
@@ -85,14 +85,8 @@ public static class ExamApiEndpointExtensions
                         StatusCodes.Status403Forbidden);
                 }
 
-                resource = await resources.FindByIdAsync(resourceId, cancellationToken);
-                if (resource is not null &&
-                    (!string.Equals(resource.ExamId, access.ExamId, StringComparison.Ordinal) ||
-                     !string.Equals(resource.ResourceKind, "paper-package", StringComparison.Ordinal) ||
-                     resource.Version != access.PaperVersion))
-                {
-                    resource = null;
-                }
+                resource = await resources.DownloadForPaperAsync(resourceId, access.ExamId, access.PaperVersion,
+                    cancellationToken);
             }
             else
             {
@@ -123,7 +117,7 @@ public static class ExamApiEndpointExtensions
             context.Response.Headers["X-Exam-Server-Epoch"] = identity.ServerEpoch.ToString(System.Globalization.CultureInfo.InvariantCulture);
             context.Response.Headers["X-Exam-Paper-Version"] = resource.Version.ToString(System.Globalization.CultureInfo.InvariantCulture);
             context.Response.Headers.CacheControl = "no-store";
-            return Results.File(
+            return Results.Bytes(
                 resource.EncryptedContent,
                 "application/vnd.huaizhou.exam-package",
                 fileDownloadName: $"{resource.ResourceId}.epkg",

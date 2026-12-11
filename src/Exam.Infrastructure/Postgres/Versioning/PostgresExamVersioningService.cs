@@ -149,10 +149,17 @@ public sealed partial class PostgresExamVersioningService : IExamVersioningServi
         using var connection = _dataSource.OpenConnection();
         using var command = new NpgsqlCommand(
             """
-            SELECT participation_id, business_state, current_paper_version
-              FROM exam.participations
-             WHERE exam_id = @exam_id
-             ORDER BY participation_id;
+            SELECT p.participation_id, p.business_state, p.current_paper_version,
+                   a.acknowledgement_result, a.paper_reviewed_at IS NOT NULL, a.acknowledgement_failure_reason
+              FROM exam.participations p
+              LEFT JOIN LATERAL (
+                SELECT acknowledgement_result,paper_reviewed_at,acknowledgement_failure_reason
+                  FROM exam.command_events e WHERE e.exam_id=p.exam_id AND e.participation_id=p.participation_id
+                   AND e.entry_version=p.entry_version AND e.target_device_id=p.authorized_device_id
+                   AND e.target_authorization_version=p.authorization_version AND e.event_type='PaperUpdated'
+                   AND e.resource_version=p.current_paper_version AND e.acknowledgement_result IN ('Applied','ResourceUpdateFailed')
+                 ORDER BY e.acknowledged_at DESC LIMIT 1) a ON true
+             WHERE p.exam_id = @exam_id ORDER BY p.participation_id;
             """,
             connection);
         command.Parameters.AddWithValue("exam_id", snapshot.ExamId);
@@ -187,6 +194,10 @@ public sealed partial class PostgresExamVersioningService : IExamVersioningServi
                         : PaperUpdateState.NotReceived,
                     null);
             }
+            if (!reader.IsDBNull(3) && reader.GetInt64(2) == snapshot.Versions.PaperVersion)
+                participants[participantId] = FromPaperAcknowledgement(participants[participantId], reader.GetString(3),
+                    reader.GetBoolean(4), snapshot.Paper?.ChangedQuestionIds.Count > 0,
+                    reader.IsDBNull(5) ? null : reader.GetString(5));
         }
 
         foreach (var stale in participants.Keys.Where(id => !canonicalIds.Contains(id)).ToArray())
@@ -258,7 +269,7 @@ public sealed partial class PostgresExamVersioningService : IExamVersioningServi
             snapshot => snapshot);
 
     public VersioningResult<ExamVersionSnapshot> ConfirmPaperReview(ConfirmPaperReviewRequest request) =>
-        Mutate(
+        ConfirmAcknowledgedInstallation(request) ?? Mutate(
             request.ExamId,
             ConfirmPaperReviewOperation,
             request,
@@ -346,7 +357,16 @@ public sealed partial class PostgresExamVersioningService : IExamVersioningServi
             return VersioningResult<T>.Failure(runtimeError.Code, runtimeError.Message);
         }
 
-        AppendEvent(connection, transaction, examId, nextRevision, operation, request, recordedAt);
+        var participantId = request switch
+        {
+            ReportPaperTransferRequest transfer => transfer.ParticipantId,
+            ConfirmPaperReviewRequest review => review.ParticipantId,
+            ChangeParticipantStateRequest change => change.ParticipantId,
+            RegisterVersionedParticipantRequest registration => registration.ParticipantId,
+            _ => null
+        };
+        AppendEvent(connection, transaction, examId, nextRevision, operation, request, recordedAt,
+            participantId is null ? null : after.Participants.GetValueOrDefault(participantId));
         UpdateStreamHead(connection, transaction, examId, revision.Value, nextRevision, recordedAt);
         UpsertProjection(connection, transaction, nextRevision, after, recordedAt);
         SaveIdempotent(connection, transaction, requestId, operation, request, result);
@@ -363,10 +383,13 @@ public sealed partial class PostgresExamVersioningService : IExamVersioningServi
         var service = new InMemoryExamVersioningService();
         using var command = new NpgsqlCommand(
             """
-            SELECT stream_revision, operation_type, payload::text
-            FROM exam.version_events
-            WHERE exam_id = @exam_id
-            ORDER BY stream_revision;
+            SELECT e.stream_revision,e.operation_type,e.payload::text,
+                   coalesce(e.payload->'participantStatus',
+                            r.response_json->'value'->'participants'->(e.payload->>'participantId'))::text
+              FROM exam.version_events e
+              LEFT JOIN exam.version_idempotency r ON e.payload ? 'participantId' AND NOT e.payload ? 'participantStatus'
+                AND r.request_id=e.payload->>'requestId' AND r.operation_type=e.operation_type
+             WHERE e.exam_id=@exam_id ORDER BY e.stream_revision;
             """,
             connection,
             transaction);
@@ -382,7 +405,10 @@ public sealed partial class PostgresExamVersioningService : IExamVersioningServi
                 throw new InvalidDataException($"Version stream '{examId}' has a revision gap at {revision}.");
             }
 
-            ReplayEvent(service, reader.GetString(1), reader.GetString(2));
+            if (reader.IsDBNull(3))
+                ReplayEvent(service, reader.GetString(1), reader.GetString(2));
+            else
+                service.RestoreParticipantStatus(examId, Deserialize<ParticipantVersionStatus>(reader.GetString(3)));
             lastRevision = revision;
         }
 
@@ -508,17 +534,7 @@ public sealed partial class PostgresExamVersioningService : IExamVersioningServi
             }
         }
 
-        foreach (var participant in canonical.Values)
-        {
-            var synchronized = service.SynchronizePersistedParticipant(
-                examId,
-                participant.ParticipationId,
-                participant.State);
-            if (!synchronized.Succeeded)
-            {
-                return new(synchronized.ErrorCode, synchronized.Error ?? "Cannot synchronize canonical participation.");
-            }
-        }
+        service.SynchronizePersistedParticipants(examId, canonical.Values.Select(p => (p.ParticipationId, p.State)));
 
         string? participantId = request switch
         {
@@ -1010,7 +1026,8 @@ public sealed partial class PostgresExamVersioningService : IExamVersioningServi
         long revision,
         string operation,
         TRequest request,
-        DateTimeOffset recordedAt)
+        DateTimeOffset recordedAt,
+        ParticipantVersionStatus? participantStatus = null)
     {
         using var command = new NpgsqlCommand(
             """
@@ -1027,9 +1044,17 @@ public sealed partial class PostgresExamVersioningService : IExamVersioningServi
         command.Parameters.AddWithValue(
             "payload",
             NpgsqlDbType.Jsonb,
-            JsonSerializer.Serialize(request, _json));
+            SerializePayload());
         command.Parameters.AddWithValue("recorded_at", recordedAt);
         command.ExecuteNonQuery();
+
+        string SerializePayload()
+        {
+            if (participantStatus is null) return JsonSerializer.Serialize(request, _json);
+            var payload = JsonSerializer.SerializeToNode(request, _json)!.AsObject();
+            payload["participantStatus"] = JsonSerializer.SerializeToNode(participantStatus, _json);
+            return payload.ToJsonString(_json);
+        }
     }
 
     private void UpsertProjection(

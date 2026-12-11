@@ -28,6 +28,10 @@ public sealed class ActivationService(
             var existing = transaction.FindDevice(deviceId);
             if (existing is not null) EnsureCredential(credential, existing.ProtectedCredential);
             else if (pending is not null) EnsureCredential(credential, pending.ProtectedCredential);
+            // Derive a new credential while holding only this device's lock. The daily
+            // sequence row is shared by every first login on the same date.
+            var protectedCredential = existing?.ProtectedCredential ?? pending?.ProtectedCredential
+                ?? credentialProtector.Protect(credential);
 
             // Read the date after acquiring the device lock, including a login queued across midnight.
             var now = _timeProvider.GetUtcNow();
@@ -45,7 +49,7 @@ public sealed class ActivationService(
 
             var device = existing is null
                 ? new DeviceRegistration(deviceId, number!, date, ActivationStatus.Active, null,
-                    pending?.ProtectedCredential ?? credentialProtector.Protect(credential),
+                    protectedCredential,
                     pending?.CredentialVersion ?? 1, now, now, 1)
                 : existing with { ClientNumber = number!, ActivationDate = date, Status = ActivationStatus.Active,
                     LastSeenAt = now, Version = checked(existing.Version + 1) };

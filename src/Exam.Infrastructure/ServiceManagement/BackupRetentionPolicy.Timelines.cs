@@ -112,8 +112,8 @@ public static partial class BackupRetentionPolicy
             earliestSegment * segmentBytes);
     }
 
-    private sealed record TimelineSpan(uint Timeline, ulong Start, ulong End);
-    private static List<TimelineSpan> ReadLineage(IReadOnlyDictionary<uint, string> histories, uint current, ulong currentLsn)
+    internal sealed record TimelineSpan(uint Timeline, ulong Start, ulong End);
+    internal static List<TimelineSpan> ReadLineage(IReadOnlyDictionary<uint, string> histories, uint current, ulong currentLsn)
     {
         var result = new List<TimelineSpan>();
         ulong start = 0;

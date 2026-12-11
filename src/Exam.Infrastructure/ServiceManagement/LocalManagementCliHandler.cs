@@ -22,6 +22,7 @@ public sealed class LocalManagementCliHandler(LocalManagementClient client)
                 "ha-status" when inputJson is null && requestId is null => await WriteAsync(await client.GetHighAvailabilityAsync(token), output, errors),
                 "ha-local-status" when inputJson is null && requestId is null => await WriteAsync(await client.GetLocalHighAvailabilityAsync(token), output, errors),
                 "configuration" when inputJson is null && requestId is null => await WriteAsync(await client.GetConfigurationAsync(token), output, errors),
+                "backup-verify" when inputJson is null && requestId is null => await WriteAsync(await client.VerifySelectedBackupAsync(token), output, errors),
                 "backup-info" when inputJson is null && requestId is null => await WriteAsync(await client.GetBackupInfoAsync(sourceDirectory!, token), output, errors),
                 "logs" when inputJson is null && requestId is null => await WriteAsync(await client.GetLogsAsync(50, token), output, errors),
                 "runtime-logs" when inputJson is null && requestId is null => await WriteAsync(await client.GetRuntimeLogsAsync(50, token), output, errors),
@@ -80,6 +81,7 @@ public sealed class LocalManagementCliHandler(LocalManagementClient client)
              availability.SynchronousProtectionVerified && availability.State.Nodes.Values.Any(n =>
                  DateTimeOffset.UtcNow - n.ObservedAt >= HighAvailabilityStatus.ObservationLifetime || n.ObservedAt > DateTimeOffset.UtcNow.AddSeconds(5)) ||
              availability.Checks.Any(c => c.BlocksWrites && !c.Passed))) code = 6;
+        if (envelope.Result is IReadOnlyList<StartupCheckResult> checks && checks.Any(c => !c.Passed)) code = 6;
         // A failed readiness check or unfinished request is still a verified diagnostic result.
         // Keep it on stdout so the public stderr boundary cannot discard the information needed to repair it.
         // Protected journal inputs and arbitrary error prose are never part of the CLI projection.

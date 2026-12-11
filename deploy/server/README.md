@@ -48,7 +48,7 @@ Linux 对应使用本目录的 [业务配置](appsettings.business.linux.example
 | `Database`、`RequestCapacity` | 参考[容量配置](../server-capacity.example.json)，按实际 PostgreSQL 连接预算填写 |
 | `Confirmation` | 本机独立确认目录必需；双机时另配主备标识、对端 HTTPS 地址及受保护的 `PeerToken` |
 | `StudentFailover:Nodes` | 使用可从学生机访问的真实地址、443 端口及实际证书信任值，参考[主备拓扑模板](../student-failover.example.json) |
-| `Backup` | 工具、资源、受保护材料和备份目录；管理状态检测还使用已选定备份的目录及标识 |
+| `Backup` | 工具、资源、受保护材料和备份目录。`management backup-verify` 使用已选定备份的目录和标识 |
 
 Windows 主备管理的详细配置继续参照[主备配置模板](../../samples/service-management/appsettings.high-availability.example.json)和[恢复运行手册](../../docs/backup-and-failover-runbook.md)。新数据库的迁移、初始节点状态和复制准备必须在业务开放前完成，不能直接复用旧调试宿主生成的状态。
 
@@ -88,7 +88,11 @@ $serviceCredential = Get-Credential
 
 脚本拒绝覆盖已有同名服务。升级已有部署时先停止相关服务，再更换程序文件并保留实际配置、证书和数据，不向现有部署目录重新发布默认配置。
 
-首次在新建的空主数据库完成迁移，选定首台设置 HighAvailability:BootstrapPrimary=true、ExamServer:ServerEpoch=1，并配置一个或两个受管节点。业务启动以本机持久事务建立身份，再完成第一个管理员账号注册；已有环境不重新初始化。初始化成功后关闭 BootstrapPrimary 和迁移开关。随后启动独立管理服务并配置选定备份，业务启停继续使用管理 CLI 或服务器运维工具，考务 GUI 不提供启停按钮。已有部署继续使用原账号与数据。管理启动检查要求真实备份证据，空库首次部署也应建立初始备份后配置 `Backup:StartupVerificationDirectory` 和 `StartupVerificationBackupId`。
+从旧版本升级时，安排在两场考试之间，保留可恢复的备份并停止对外接入。在当前主库上使用项目的数据库维护流程执行新版本迁移。物理备库随 WAL 回放这些改动。两端使用同一版程序并完成数据库就绪检查后，再开放考务端和学生端。已收答卷会保留，历史卷的终交答案版本允许为空。
+
+首次在新建的空主数据库完成迁移，选定首台设置 HighAvailability:BootstrapPrimary=true、ExamServer:ServerEpoch=1，并配置受管节点。首次启动后注册管理员，再关闭 BootstrapPrimary 和迁移开关。已有部署继续使用原账号与数据。业务启停使用管理 CLI 或服务器运维工具。安排初始备份后，可配置 `Backup:StartupVerificationDirectory` 和 `StartupVerificationBackupId`，以后用 `management backup-verify` 单独核验。普通启动检查当前业务库、资源和证书，恢复检查本次实际选择的备份。
+
+安装脚本支持 `.\用户名`、`计算机名\用户名` 和域账号。管理服务意外退出后，SCM 分别在 5 秒、30 秒后尝试重启，两次均失败便停止重试。双机部署若采用专用服务账户，安装时可加 `-GrantPostgresServiceControl`，只授予配置中 PostgreSQL 服务的查询配置、查询状态和启停权限。使用 `Exam.Management.exe --print-postgres-service-command` 可在节点上输出该配置所需的 PostgreSQL 服务命令，由管理员在维护窗口核对、登记。
 
 ## Linux 服务安装
 

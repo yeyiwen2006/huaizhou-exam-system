@@ -9,7 +9,10 @@ public sealed class BackupIntegrityStartupReadinessProbe(
     string? directory,
     string? expectedBackupId) : IStartupReadinessProbe
 {
-    public async Task<IReadOnlyList<StartupCheckResult>> RunAsync(ServiceConfiguration configuration, CancellationToken cancellationToken)
+    public Task<IReadOnlyList<StartupCheckResult>> RunAsync(ServiceConfiguration configuration, CancellationToken cancellationToken) =>
+        VerifyAsync(cancellationToken);
+
+    public async Task<IReadOnlyList<StartupCheckResult>> VerifyAsync(CancellationToken cancellationToken)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(directory) || string.IsNullOrWhiteSpace(expectedBackupId))

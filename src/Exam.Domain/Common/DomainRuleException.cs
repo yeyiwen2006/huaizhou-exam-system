@@ -2,8 +2,8 @@ namespace Exam.Domain.Common;
 
 public sealed class DomainRuleException : Exception
 {
-    public DomainRuleException(string code, string message, bool retryable = false)
-        : base(message)
+    public DomainRuleException(string code, string message, bool retryable = false, Exception? innerException = null)
+        : base(message, innerException)
     {
         Code = code;
         Retryable = retryable;

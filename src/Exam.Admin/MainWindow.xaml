@@ -642,6 +642,7 @@
                                     <DataGridTextColumn Header="连接状态" Binding="{Binding ConnectionState}" Width="80"/>
                                     <DataGridTextColumn Header="当前页面" Binding="{Binding Page}" Width="SizeToCells" MinWidth="150"/>
                                     <DataGridTextColumn Header="题号及已选答案" Binding="{Binding QuestionAnswer}" Width="200"/>
+                                    <DataGridTextColumn Header="已答题数" Binding="{Binding AnsweredCount}" Width="85"/>
                                     <DataGridTextColumn Header="试卷版本与更新" Binding="{Binding PaperState}" Width="170"/>
                                     <DataGridTextColumn Header="答卷回收" Binding="{Binding CollectionState}" Width="90"/>
                                     <DataGridTextColumn Header="最后通信" Binding="{Binding LastCommunicationText}" Width="SizeToCells" MinWidth="210"/>
@@ -650,6 +651,9 @@
                                     <DataGridTextColumn Header="修订复核" Binding="{Binding PaperReviewState}" Width="90"/>
                                 </DataGrid.Columns>
                             </DataGrid>
+                            <Button Content="查看选中考生的答案" Command="{Binding Monitoring.LoadAnswersCommand}"
+                                    Style="{StaticResource ActionButton}" HorizontalAlignment="Left" Margin="0,8,0,0"/>
+                            <TextBlock Text="{Binding Monitoring.SelectedAnswersText}" TextWrapping="Wrap" Style="{StaticResource CaptionText}"/>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource CardGap}">

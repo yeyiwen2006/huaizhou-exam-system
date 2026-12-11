@@ -46,7 +46,7 @@ public sealed partial class HttpStudentApi : IExamPackageApi
         {
             throw new InvalidOperationException("试题包长度或版本无效。");
         }
-        HttpRequestMessage message;
+        string path;
         long generation;
         long identityGeneration;
         lock (_connectionGate)
@@ -58,23 +58,13 @@ public sealed partial class HttpStudentApi : IExamPackageApi
             {
                 throw new InvalidOperationException("题包地址不属于受支持的版本资源接口。");
             }
-            var path = resource.AbsoluteUri + $"?preparationId={Uri.EscapeDataString(preparationId)}&sessionId={Uri.EscapeDataString(sessionId)}";
-            message = CreateRequest(HttpMethod.Get, path, true);
+            path = resource.AbsoluteUri + $"?preparationId={Uri.EscapeDataString(preparationId)}&sessionId={Uri.EscapeDataString(sessionId)}";
             generation = _connectionGeneration;
             identityGeneration = _identityGeneration;
         }
-        using var request = message;
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
         deadline.CancelAfter(TimeSpan.FromMinutes(5));
-        HttpResponseMessage received;
-        try { received = await SendTrustedAsync(request, deadline.Token, HttpCompletionOption.ResponseHeadersRead); }
-        catch (Exception error) when (error is HttpRequestException and not UntrustedServerException and not IdentityRejectedException ||
-            error is OperationCanceledException && !ct.IsCancellationRequested)
-        {
-            if (await TryReconnectAsync(identityGeneration, generation, ct)) throw new DownloadEndpointChangedException();
-            throw;
-        }
-        using var response = received;
+        using var response = await SendPackageWithBackoffAsync(path, identityGeneration, generation, deadline.Token, ct);
         if ((int)response.StatusCode >= 500 && await TryReconnectAsync(identityGeneration, generation, ct))
             throw new DownloadEndpointChangedException();
         if (response.StatusCode == System.Net.HttpStatusCode.Conflict &&
@@ -147,6 +137,43 @@ public sealed partial class HttpStudentApi : IExamPackageApi
         {
             if (await TryReconnectAsync(identityGeneration, generation, ct)) throw new DownloadEndpointChangedException();
             throw new IOException("试题包未下载完整。");
+        }
+    }
+
+    private async Task<HttpResponseMessage> SendPackageWithBackoffAsync(string path, long identityGeneration,
+        long generation, CancellationToken deadline, CancellationToken cancellationToken)
+    {
+        for (var attempt = 0; ; attempt++)
+        {
+            HttpRequestMessage message;
+            lock (_connectionGate)
+            {
+                EnsureDownloadContext(identityGeneration, generation);
+                message = CreateRequest(HttpMethod.Get, path, true);
+            }
+            using var request = message;
+            HttpResponseMessage response;
+            try { response = await SendTrustedAsync(request, deadline, HttpCompletionOption.ResponseHeadersRead); }
+            catch (Exception error) when (error is HttpRequestException and not UntrustedServerException and not IdentityRejectedException ||
+                error is OperationCanceledException && !cancellationToken.IsCancellationRequested)
+            {
+                if (await TryReconnectAsync(identityGeneration, generation, cancellationToken))
+                    throw new DownloadEndpointChangedException();
+                throw;
+            }
+            // Admission returns 503 with Retry-After before the download begins. Keep the
+            // same trusted node and spread competing devices across the next transfer slots.
+            if (response.StatusCode != System.Net.HttpStatusCode.ServiceUnavailable ||
+                response.Headers.RetryAfter is not { } retry) return response;
+            response.Dispose();
+            var requested = retry.Delta ?? (retry.Date - DateTimeOffset.UtcNow) ?? TimeSpan.FromSeconds(1);
+            var jitter = Random.Shared.Next(100, 250 << Math.Min(attempt, 4));
+            var delay = TimeSpan.FromMilliseconds(Math.Clamp(requested.TotalMilliseconds, 0, 300_000) + jitter);
+            try { await Task.Delay(delay, deadline); }
+            catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+            {
+                throw new HttpRequestException("题包下载排队超时，请重新获取。");
+            }
         }
     }
 

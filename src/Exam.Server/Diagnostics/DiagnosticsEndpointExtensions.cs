@@ -34,7 +34,7 @@ public static class DiagnosticsEndpointExtensions
                 await ReadDatabaseActivityAsync(dataSource, cancellationToken));
             return Results.Ok(new ApiEnvelope<RuntimeDiagnosticsSnapshot>(server.ServerId, server.NodeId,
                 server.ServerEpoch, context.TraceIdentifier, snapshot, null));
-        }).WithTags("Operator diagnostics");
+        }).WithTags("Operator diagnostics").WithMetadata(new ReadOnlyObservation());
     }
 
     private static async Task<DatabaseActivitySnapshot> ReadDatabaseActivityAsync(NpgsqlDataSource dataSource,

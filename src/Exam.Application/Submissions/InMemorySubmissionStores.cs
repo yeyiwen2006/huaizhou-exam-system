@@ -140,12 +140,11 @@ public sealed class InMemorySubmissionStore : ISubmissionStore
                 }
 
                 var replay = storedRequest.Result;
-                return ValueTask.FromResult(
-                    replay.Status is SubmissionPersistenceStatus.Saved or
-                        SubmissionPersistenceStatus.ExistingSubmission or
-                        SubmissionPersistenceStatus.RequestReplay
-                        ? replay with { Status = SubmissionPersistenceStatus.RequestReplay }
-                        : replay);
+                if (!request.ReconcileReceipt && replay.Status is not (SubmissionPersistenceStatus.AuthorizationRevoked
+                    or SubmissionPersistenceStatus.ParticipationNotFound or SubmissionPersistenceStatus.InvalidState) &&
+                    !(request.AnswerVersion.HasValue && replay.Status == SubmissionPersistenceStatus.VersionConflict))
+                    return ValueTask.FromResult(replay.Submission is not null
+                        ? replay with { Status = SubmissionPersistenceStatus.RequestReplay } : replay);
             }
 
             SubmissionPersistenceResult result;
@@ -176,6 +175,10 @@ public sealed class InMemorySubmissionStore : ISubmissionStore
             {
                 result = new(SubmissionPersistenceStatus.VersionConflict, null);
             }
+            else if (SubmissionPolicy.ConflictsWithProgress(request, _progressByParticipation.GetValueOrDefault(request.ParticipationId)))
+            {
+                result = new(SubmissionPersistenceStatus.VersionConflict, null);
+            }
             else
             {
                 var receipt = new SubmissionReceipt(
@@ -197,7 +200,7 @@ public sealed class InMemorySubmissionStore : ISubmissionStore
                     request.PaperVersion,
                     PersistedProgress.FreezeAnswers(request.FrozenAnswers),
                     persistedAt,
-                    receipt);
+                    receipt) { AnswerVersion = request.AnswerVersion };
 
                 // These changes form one critical section, mirroring one database transaction:
                 // unique answer, receipt and terminal participation state become visible together.
@@ -211,7 +214,8 @@ public sealed class InMemorySubmissionStore : ISubmissionStore
                 result = new(SubmissionPersistenceStatus.Saved, submission);
             }
 
-            _submissionRequests.Add(request.RequestId, (requestIdentity, result));
+            if (storedRequest.Result?.Submission is null || result.Submission is not null)
+                _submissionRequests[request.RequestId] = (requestIdentity, result);
             return ValueTask.FromResult(result);
         }
     }

@@ -21,19 +21,23 @@ public sealed class PostgresParticipationPersistence(NpgsqlDataSource dataSource
     {
         ArgumentNullException.ThrowIfNull(operation);
         await using var connection = await dataSource.OpenConnectionAsync(cancellationToken).ConfigureAwait(false);
-        await using var transaction = await connection.BeginTransactionAsync(
-            IsolationLevel.ReadCommitted,
-            cancellationToken).ConfigureAwait(false);
-        try
+        for (var attempt = 1; ; attempt++)
         {
-            var result = operation(new PostgresParticipationTransaction(connection, transaction));
-            await transaction.CommitAsync(cancellationToken).ConfigureAwait(false);
-            return result;
-        }
-        catch
-        {
-            await transaction.RollbackAsync(CancellationToken.None).ConfigureAwait(false);
-            throw;
+            await using (var transaction = await connection.BeginTransactionAsync(IsolationLevel.ReadCommitted, cancellationToken))
+            {
+                try
+                {
+                    var result = operation(new PostgresParticipationTransaction(connection, transaction));
+                    await transaction.CommitAsync(cancellationToken);
+                    return result;
+                }
+                catch (PostgresException error) when (error.SqlState == PostgresErrorCodes.DeadlockDetected && attempt < 3)
+                {
+                    // PostgreSQL aborted this entire attempt. Re-enter the transaction
+                    // with the original request id, including all current authorization checks.
+                }
+            }
+            await Task.Delay(Random.Shared.Next(10, 40) * attempt, cancellationToken);
         }
     }
 

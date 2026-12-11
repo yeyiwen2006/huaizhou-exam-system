@@ -269,28 +269,32 @@ public sealed class ExamVersionAggregate
         lock (_gate)
         {
             RequireIdentifier(participantId, nameof(participantId));
-            if (persistedState == ParticipationBusinessState.NotParticipating)
-            {
-                _participants.Remove(participantId);
-                return CreateSnapshot();
-            }
-
-            if (!_participants.TryGetValue(participantId, out var participant))
-            {
-                _participants.Add(
-                    participantId,
-                    new ParticipantState(
-                        participantId,
-                        persistedState,
-                        _paperVersion,
-                        0,
-                        PaperUpdateState.NotReceived,
-                        null));
-                return CreateSnapshot();
-            }
-
-            participant.ExamState = persistedState;
+            SetPersistedParticipant(participantId, persistedState);
             return CreateSnapshot();
+        }
+    }
+
+    public void SynchronizePersistedParticipants(IEnumerable<(string Id, ParticipationBusinessState State)> participants)
+    {
+        lock (_gate)
+            foreach (var (id, state) in participants) SetPersistedParticipant(id, state);
+    }
+
+    private void SetPersistedParticipant(string id, ParticipationBusinessState state)
+    {
+        if (state == ParticipationBusinessState.NotParticipating) _participants.Remove(id);
+        else if (_participants.TryGetValue(id, out var participant)) participant.ExamState = state;
+        else _participants.Add(id, new ParticipantState(id, state, _paperVersion, 0, PaperUpdateState.NotReceived, null));
+    }
+
+    public void RestoreParticipantStatus(ParticipantVersionStatus status)
+    {
+        lock (_gate)
+        {
+            if (status.TargetPaperVersion != _paperVersion || status.InstalledPaperVersion > _paperVersion)
+                throw new InvalidDataException("参试修订记录与对应的试卷版本不一致。");
+            _participants[status.ParticipantId] = new ParticipantState(status.ParticipantId, status.ExamState,
+                status.TargetPaperVersion, status.InstalledPaperVersion, status.PaperUpdateState, status.LastError);
         }
     }
 
@@ -393,7 +397,7 @@ public sealed class ExamVersionAggregate
             if (participant.InstalledPaperVersion != _paperVersion)
             {
                 throw new VersioningRuleException(
-                    VersioningErrorCode.InvalidStateTransition,
+                    VersioningErrorCode.PaperInstallationPending,
                     "Review can only be confirmed after the current paper has been installed and requested for review.");
             }
 

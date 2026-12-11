@@ -74,6 +74,10 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         // Selection belongs to an item instance, not record value equality.
         if (ReferenceEquals(previous, row)) return;
         _selectedRow = row;
+        if (previous?.ParticipationId != row?.ParticipationId || previous?.EntryVersion != row?.EntryVersion ||
+            previous?.AuthorizationVersion != row?.AuthorizationVersion)
+            SelectedAnswersText = string.Empty;
+        LoadAnswersCommand.RaiseCanExecuteChanged();
         OnPropertyChanged(nameof(SelectedRow));
         OnPropertyChanged(nameof(SelectedTableRow));
         OnPropertyChanged(nameof(SelectedUncollectedRow));
@@ -181,6 +185,8 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         CollectionStatus = "打开本页时会查询收齐记录；连接期间每 1 秒自动补取，离开本页也会继续提醒。";
     }
     private string _filterText = string.Empty;
+    private bool _hasFilters;
+    private readonly ObservableCollection<MonitoringRow> _filteredRows = [];
     private string _roomGroupFilter = string.Empty;
     private string _clientNumberFilter = string.Empty;
     private string _nameFilter = string.Empty;
@@ -198,6 +204,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     private string _authorizationVersionText = string.Empty;
     private string _status = "选择考试后点击“刷新”，查看实际参加考试考生的在线、作答和回收状态。";
     private string _refreshNote = string.Empty;
+    private string _selectedAnswersText = string.Empty;
     private string _collectionStatus = "尚未查询收齐记录。";
     private MonitoringCommandRow? _selectedCommand;
     private ConflictDeviceRow? _selectedConflictDevice;
@@ -215,6 +222,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
             throw new ArgumentOutOfRangeException(nameof(monitoringRefreshInterval));
         _api.ConfigurationChanged += OnConfigurationChanged;
         LoadCommand = new AsyncRelayCommand(LoadAsync, onError: SetError);
+        LoadAnswersCommand = new AsyncRelayCommand(LoadSelectedAnswersAsync, () => SelectedRow is not null);
         DecideDeviceCommand = new AsyncRelayCommand(DecideDeviceAsync, onError: SetError);
         ResendCommand = new AsyncRelayCommand(ResendAsync, onError: SetError);
         RequestReuploadCommand = new AsyncRelayCommand(RequestReuploadAsync, onError: SetError);
@@ -229,11 +237,17 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     public ObservableCollection<CollectionCompletedNotification> CollectionEvents { get; } = [];
 
     /// <summary>按现场使用的信息筛选：试场、学生端编号、姓名、班级、准考证号，可组合。</summary>
-    public IEnumerable<MonitoringRow> FilteredRows => Rows.Where(MatchesFilter);
+    public IEnumerable<MonitoringRow> FilteredRows => _hasFilters ? _filteredRows : Rows;
     private void RefreshFilteredRows()
     {
+        var wasFiltered = _hasFilters;
+        _hasFilters = OnlyUncollected || !string.IsNullOrWhiteSpace(FilterText) || !string.IsNullOrWhiteSpace(RoomGroupFilter) ||
+            !string.IsNullOrWhiteSpace(ClientNumberFilter) || !string.IsNullOrWhiteSpace(NameFilter) ||
+            !string.IsNullOrWhiteSpace(ClassFilter) || !string.IsNullOrWhiteSpace(AdmissionNoFilter);
+        if (_hasFilters) UpdateRows(_filteredRows, Rows.Where(MatchesFilter).ToArray());
+        else if (wasFiltered) _filteredRows.Clear();
         if (_selectedRow is { } row && !MatchesFilter(row) && !UncollectedRows.Contains(row)) SelectedRow = null;
-        OnPropertyChanged(nameof(FilteredRows));
+        if (wasFiltered != _hasFilters) OnPropertyChanged(nameof(FilteredRows));
         OnPropertyChanged(nameof(SelectedTableRow));
     }
 
@@ -243,7 +257,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     public string CountsText => $"实际参加考试 {_actualCount} 人；已回收 {_collectedCount} 份；未回收 {_actualCount - _collectedCount} 份。";
 
     public string AsOfText => _asOf is { } asOf
-        ? $"状态读取时间 {asOf:yyyy-MM-dd HH:mm:ss}（考试状态：{LifecycleText}）。"
+        ? $"状态读取时间 {asOf.ToOffset(TimeSpan.FromHours(8)):yyyy-MM-dd HH:mm:ss}（考试状态：{LifecycleText}）。"
         : string.Empty;
 
     private string LifecycleText => _lifecycle switch
@@ -325,6 +339,37 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     public string EntryVersionText { get => _entryVersionText; set { if (SetProperty(ref _entryVersionText, value)) _resendInputVersion++; } }
     public string AuthorizationVersionText { get => _authorizationVersionText; set { if (SetProperty(ref _authorizationVersionText, value)) _resendInputVersion++; } }
     public string Status { get => _status; private set => SetProperty(ref _status, value); }
+    public string SelectedAnswersText { get => _selectedAnswersText; private set => SetProperty(ref _selectedAnswersText, value); }
+
+    internal async Task LoadSelectedAnswersAsync()
+    {
+        if (SelectedRow is not { } row || !ConnectionReady) return;
+        var generation = _contextVersion;
+        var exam = ExamId;
+        bool StillSelected() => !_disposed && ConnectionReady && generation == _contextVersion &&
+            SelectedRow is { } current && row.ParticipationId == current.ParticipationId &&
+            row.EntryVersion == current.EntryVersion && row.AuthorizationVersion == current.AuthorizationVersion;
+        try
+        {
+            var detail = await _api.GetMonitoringAnswersAsync(exam, row.ParticipationId);
+            if (!StillSelected()) return;
+            if (detail.ExamId != exam || detail.ParticipationId != row.ParticipationId || detail.EntryVersion != row.EntryVersion ||
+                detail.AuthorizationVersion != row.AuthorizationVersion || detail.Questions is null || detail.Answers is null)
+            {
+                SelectedAnswersText = "参试记录已变化，请刷新后重新查看。";
+                return;
+            }
+            var source = detail.Submitted ? "已收答卷" : "已同步答案";
+            var answers = detail.Questions.OrderBy(q => q.QuestionNo).Select(q =>
+                MonitoringDisplay.CurrentAnswer(q.QuestionId, detail.Answers, q.QuestionNo, q.OptionIds));
+            SelectedAnswersText = $"{row.Name}　{detail.AsOf.ToOffset(TimeSpan.FromHours(8)):HH:mm:ss}　{source}\n" +
+                (detail.Questions.Count > 0 ? string.Join("　", answers) : "暂无已发布题号。");
+        }
+        catch (Exception e)
+        {
+            if (StillSelected()) SelectedAnswersText = $"查询答案失败：{FriendlyErrors.Describe(e)}";
+        }
+    }
 
     /// <summary>
     /// 数据新鲜度提示（自动刷新失败、被拒绝的快照保留上一次结果等），与 <see cref="Status"/> 分开：
@@ -369,6 +414,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     }
 
     public AsyncRelayCommand LoadCommand { get; }
+    public AsyncRelayCommand LoadAnswersCommand { get; }
     public AsyncRelayCommand DecideDeviceCommand { get; }
     public AsyncRelayCommand ResendCommand { get; }
     public AsyncRelayCommand RequestReuploadCommand { get; }
@@ -572,7 +618,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     {
         // 只写数据新鲜度提示：状态栏留给考务的操作反馈，自动刷新不覆盖它。
         RefreshNote = _asOf is { } asOf
-            ? $"自动刷新失败：{FriendlyErrors.Describe(exception)}当前显示的是 {asOf:HH:mm:ss} 读取的状态，请核对网络后重试。"
+            ? $"自动刷新失败：{FriendlyErrors.Describe(exception)}当前显示的是 {asOf.ToOffset(TimeSpan.FromHours(8)):HH:mm:ss} 读取的状态，请核对网络后重试。"
             : $"自动刷新失败：{FriendlyErrors.Describe(exception)}";
     }
 
@@ -689,6 +735,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     {
         RefreshNote = string.Empty;
         Rows.Clear();
+        _filteredRows.Clear();
         UncollectedRows.Clear();
         _actualCount = 0;
         _collectedCount = 0;
@@ -717,22 +764,21 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         {
         var selectedId = _selectedRow?.ParticipationId;
         var previousRows = Rows.ToDictionary(row => row.ParticipationId, StringComparer.Ordinal);
-        Rows.Clear();
-        UncollectedRows.Clear();
         var byId = new Dictionary<string, MonitoringRow>(StringComparer.Ordinal);
+        var ordered = new List<MonitoringRow>();
         foreach (var participant in snapshot.OperatorRows())
         {
             var row = MonitoringRow.From(participant);
             if (previousRows.TryGetValue(row.ParticipationId, out var previousRow) && previousRow.HasSameContent(row))
                 row = previousRow;
-            Rows.Add(row);
+            ordered.Add(row);
             byId[row.ParticipationId] = row;
         }
         // 未回收名单与参试列表是同一批行对象：在任一表格中选中都作用于同一名考生。
-        foreach (var participant in snapshot.Uncollected)
-        {
-            if (byId.TryGetValue(participant.ParticipationId, out var row)) UncollectedRows.Add(row);
-        }
+        var changed = UpdateRows(Rows, ordered);
+        if (changed && _hasFilters) UpdateRows(_filteredRows, ordered.Where(MatchesFilter).ToArray());
+        var missing = snapshot.UncollectedParticipantIds ?? snapshot.Uncollected.Select(p => p.ParticipationId).ToArray();
+        UpdateRows(UncollectedRows, missing.Select(id => byId[id]).ToArray());
         _actualCount = snapshot.ActualCount;
         _collectedCount = snapshot.CollectedCount;
         _asOf = snapshot.AsOf;
@@ -740,14 +786,32 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         // 自动刷新会重建行对象：安静地选回同一名考生，不覆盖操作者正在填写的裁决与重发输入。
         SelectRow(selectedId is not null && byId.TryGetValue(selectedId, out var restored) ? restored : null,
             fillOperatorInputs: false);
-        OnPropertyChanged(nameof(FilteredRows));
-        OnPropertyChanged(nameof(RoomGroupOptions));
+        if (changed)
+        {
+            OnPropertyChanged(nameof(RoomGroupOptions));
+        }
         OnPropertyChanged(nameof(CountsText));
         OnPropertyChanged(nameof(AsOfText));
         }
         finally { _applyingSnapshot = false; }
         OnPropertyChanged(nameof(SelectedTableRow));
         OnPropertyChanged(nameof(SelectedUncollectedRow));
+    }
+
+    private static bool UpdateRows(ObservableCollection<MonitoringRow> rows, IReadOnlyList<MonitoringRow> incoming)
+    {
+        var changed = rows.Count != incoming.Count;
+        while (rows.Count > incoming.Count) rows.RemoveAt(rows.Count - 1);
+        for (var i = 0; i < incoming.Count; i++)
+        {
+            if (i == rows.Count) rows.Add(incoming[i]);
+            else if (!ReferenceEquals(rows[i], incoming[i]))
+            {
+                rows[i] = incoming[i];
+                changed = true;
+            }
+        }
+        return changed;
     }
 
     /// <summary>本次读取的汇总文案；只由手动刷新写入状态栏，自动刷新不覆盖考务的操作反馈。</summary>
@@ -947,6 +1011,7 @@ public sealed record MonitoringRow(
     IReadOnlyList<ConflictDevice>? ConflictDevices = null)
 {
     public IReadOnlyList<MonitoringCommand> AvailableCommands => Commands ?? [];
+    public int AnsweredCount { get; init; }
     public IReadOnlyList<ConflictDevice> ConflictingDevices => ConflictDevices ?? [];
     public string DeviceConflictText => ConflictingDevices.Count > 0 ? "待裁决" : "";
 
@@ -979,7 +1044,11 @@ public sealed record MonitoringRow(
         MonitoringDisplay.LastCommunication(participant.LastCommunicationAt),
         MonitoringDisplay.ReceivedAt(participant.ReceivedAt),
         participant.Commands,
-        participant.ConflictDevices);
+        participant.ConflictDevices)
+    {
+        AnsweredCount = participant.AnsweredCount ?? participant.Answers.Values.Count(answer =>
+            answer.Kind is Exam.Contracts.Common.AnswerKind.Selected or Exam.Contracts.Common.AnswerKind.Abstain)
+    };
 }
 
 /// <summary>可重发的权威指令，供界面按名称选择，不再手填事件标识。</summary>

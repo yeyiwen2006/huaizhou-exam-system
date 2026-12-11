@@ -78,6 +78,13 @@ public sealed class InMemoryExamVersioningService : IExamVersioningService
             examId,
             aggregate => aggregate.SynchronizePersistedParticipant(participantId, persistedState));
 
+    public void RestoreParticipantStatus(string examId, ParticipantVersionStatus status) =>
+        _exams[examId].RestoreParticipantStatus(status);
+
+    public void SynchronizePersistedParticipants(string examId,
+        IEnumerable<(string Id, Exam.Contracts.Common.ParticipationBusinessState State)> participants) =>
+        _exams[examId].SynchronizePersistedParticipants(participants);
+
     private VersioningResult<T> WithExam<T>(string examId, Func<ExamVersionAggregate, T> action)
     {
         if (string.IsNullOrWhiteSpace(examId) || !_exams.TryGetValue(examId, out var aggregate))

@@ -15,6 +15,13 @@ public static class ManagementEntryPoint
 {
     public static async Task Main(string[] args)
     {
+        if (args is ["--print-postgres-service-command"])
+        {
+            var deployment = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory });
+            Console.WriteLine(PostgresHighAvailabilityManagementPlatform.BuildPostgresServiceCommand(
+                ReadHighAvailabilityOptions(deployment.Configuration)));
+            return;
+        }
         var builder = CreateHostBuilder(args);
         var configuration = builder.Configuration;
         var port = configuration.GetValue<int>("Management:HttpsPort");
@@ -57,21 +64,8 @@ public static class ManagementEntryPoint
             { AllowAutoRedirect = false, UseProxy = false, UseCookies = false }) { Timeout = ManagementTimeouts.Read });
         builder.Services.AddSingleton<DurableFailoverCoordinator>(provider =>
         {
-            var nodes = configuration.GetSection("HighAvailability:Nodes").GetChildren().ToDictionary(section => section.Key,
-                section => new FailoverNodeDeployment(section.Key, Required(section.Path + ":ConnectionString"),
-                    Required(section.Path + ":ResourcesDirectory"), Required(section.Path + ":CertificateThumbprint"),
-                    Required(section.Path + ":ConfirmationDirectory"), Required(section.Path + ":BusinessHttpsUrl"))
-                    { ReplicationConnectionString = section["ReplicationConnectionString"] }, StringComparer.Ordinal);
-            var options = new HighAvailabilityManagementOptions(serverId, nodeId, nodes,
-                FileFailoverDeploymentSelection.ResolvePath(k => configuration[k], nodeId) ?? throw new IOException("主备部署选择路径未配置。"),
-                configuration["HighAvailability:RebuildRoot"] ?? "", configuration["Backup:PostgresBinDirectory"] ?? "",
-                configuration["HighAvailability:PostgresDataDirectory"] ?? "", configuration["HighAvailability:PostgresServiceName"] ?? "",
-                Required("Management:BusinessServiceName"), configuration["Confirmation:PeerToken"] ?? "", configuration["HighAvailability:PostgresConfigurationPath"] ?? "",
-                configuration["HighAvailability:WalArchiveDirectory"] ?? "", configuration["HighAvailability:WalArchiveScriptsDirectory"] ?? "")
-            {
-                WalArchiveTimeoutSeconds = configuration.GetValue("HighAvailability:WalArchiveTimeoutSeconds", 60),
-                PostgresHbaPath = configuration["HighAvailability:PostgresHbaPath"] ?? ""
-            };
+            var options = ReadHighAvailabilityOptions(configuration);
+            var nodes = options.Nodes;
             var journal = new FileManagementOperationStore(Required("Management:OperationDirectory"));
             return new(serverId, nodeId, new PostgresHighAvailabilityManagementPlatform(options,
                 provider.GetRequiredService<HttpClient>(), localMaterials: nodes.Count == 1 ? null : new RunningBusinessMaterialProbe(
@@ -100,6 +94,7 @@ public static class ManagementEntryPoint
             localBusinessSessionAllowed: provider.GetRequiredService<PeerBusinessSessionAuthenticator>().LocalBusinessSessionAllowed,
             authenticatePeerManagementSession: provider.GetRequiredService<PeerBusinessSessionAuthenticator>().AuthenticateManagementAsync));
         builder.Services.AddSingleton(_ => new ManagementBusinessSessionIssuer(SelectedConfiguration, serverId, nodeId, CurrentEpoch));
+        builder.Services.AddHostedService<ManagementAccountChangeWorker>();
         builder.Services.AddHostedService(_ => new AutomaticBackupWorker(configuration, SelectedConfiguration));
 
         ManagementRuntime CreateRuntime(HttpClient http, Func<DurableFailoverCoordinator> failover)
@@ -155,9 +150,9 @@ public static class ManagementEntryPoint
                 SelectedConfiguration("PackageSecurity:CertificatePath"), SelectedConfiguration("PackageSecurity:CertificatePassword"));
             var preflight = new CompositeStartupReadinessProbe([storage, nodeCertificateCheck,
                 new DeferredReadinessProbe(() => new ManagementDatabaseStartupProbe(SelectedConnection(), CurrentEpoch(), inspectStandby: true)),
-                new DeferredReadinessProbe(() => new ConfiguredRecoveryReadinessProbe(SelectedConnection(), NodeCertificate())), backupIntegrity]);
+                new DeferredReadinessProbe(() => new ConfiguredRecoveryReadinessProbe(SelectedConnection(), NodeCertificate()))]);
             // The working-copy probe already checks the recovery database and its published materials.
-            var recoveryHostChecks = new CompositeStartupReadinessProbe([storage, nodeCertificateCheck, backupIntegrity]);
+            var recoveryHostChecks = new CompositeStartupReadinessProbe([storage, nodeCertificateCheck]);
             async Task<StartupCheckResult> ConfirmedState(ServiceConfiguration expected, RecoveryWorkingCopy working, CancellationToken token)
             {
                 var original = await new PostgresRecoveryStateComparison(SelectedRequired("ConnectionStrings:Exam"),
@@ -268,6 +263,7 @@ public static class ManagementEntryPoint
                     new ExternalProcessRunner()).ReadBackupInfoAsync(directory, token))
             {
                 ObserveStandbyReady = StandbyReady,
+                BackupInspection = backupIntegrity.VerifyAsync,
                 // Manual status checks inspect local metadata. Full startup/restore auditing
                 // and the primary-only write guards remain on their original paths.
                 StatusInspection = new CompositeStartupReadinessProbe([
@@ -277,7 +273,8 @@ public static class ManagementEntryPoint
                 ]),
                 RecordFailure = (operation, error) => new ProtectedRuntimeLogWriter(managementLog, "management").Write(
                     error.Message.Contains("pg_hba.conf", StringComparison.OrdinalIgnoreCase)
-                        ? "Exam.Management.Rebuild.PgHbaDenied" : "Exam.Management.Operation.Failed", "Error", 7001),
+                        ? "Exam.Management.Rebuild.PgHbaDenied" : $"Exam.Management.{operation.Kind}.Failed", "Error", 7001,
+                    error, operation.RequestId),
                 ReadAutomaticBackupStatus = token => AutomaticBackupStatusFile.ReadAsync(
                     configuration.GetValue<bool>("Backup:Automatic:Enabled"), SelectedConfiguration("Backup:Automatic:StateDirectory"), token)
             };
@@ -285,6 +282,28 @@ public static class ManagementEntryPoint
 
         string Required(string key) => string.IsNullOrWhiteSpace(configuration[key])
             ? throw new InvalidOperationException($"缺少受保护部署配置项 {key}。") : configuration[key]!;
+    }
+
+    private static HighAvailabilityManagementOptions ReadHighAvailabilityOptions(IConfiguration configuration)
+    {
+        string Required(string key) => configuration[key] is { Length: > 0 } value ? value :
+            throw new InvalidOperationException($"缺少受保护部署配置项 {key}。");
+        var nodeId = Required("Management:NodeId");
+        var nodes = configuration.GetSection("HighAvailability:Nodes").GetChildren().ToDictionary(section => section.Key,
+            section => new FailoverNodeDeployment(section.Key, Required(section.Path + ":ConnectionString"),
+                Required(section.Path + ":ResourcesDirectory"), Required(section.Path + ":CertificateThumbprint"),
+                Required(section.Path + ":ConfirmationDirectory"), Required(section.Path + ":BusinessHttpsUrl"))
+                { ReplicationConnectionString = section["ReplicationConnectionString"] }, StringComparer.Ordinal);
+        return new(Required("Management:ServerId"), nodeId, nodes,
+            FileFailoverDeploymentSelection.ResolvePath(k => configuration[k], nodeId) ?? throw new IOException("主备部署选择路径未配置。"),
+            configuration["HighAvailability:RebuildRoot"] ?? "", configuration["Backup:PostgresBinDirectory"] ?? "",
+            configuration["HighAvailability:PostgresDataDirectory"] ?? "", configuration["HighAvailability:PostgresServiceName"] ?? "",
+            Required("Management:BusinessServiceName"), configuration["Confirmation:PeerToken"] ?? "", configuration["HighAvailability:PostgresConfigurationPath"] ?? "",
+            configuration["HighAvailability:WalArchiveDirectory"] ?? "", configuration["HighAvailability:WalArchiveScriptsDirectory"] ?? "")
+        {
+            WalArchiveTimeoutSeconds = configuration.GetValue("HighAvailability:WalArchiveTimeoutSeconds", 60),
+            PostgresHbaPath = configuration["HighAvailability:PostgresHbaPath"] ?? ""
+        };
     }
 
     public static WebApplicationBuilder CreateHostBuilder(string[] args)
@@ -305,6 +324,11 @@ public static class ManagementEntryPoint
         builder.Logging.ClearProviders();
         return builder;
     }
+}
+
+internal sealed class ManagementAccountChangeWorker(ManagementOperatorSessions sessions) : BackgroundService
+{
+    protected override Task ExecuteAsync(CancellationToken stoppingToken) => sessions.WatchAccountChangesAsync(stoppingToken);
 }
 
 public static class ManagementDeployment

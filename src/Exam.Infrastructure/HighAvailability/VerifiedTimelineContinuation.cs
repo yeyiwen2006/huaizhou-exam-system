@@ -19,11 +19,33 @@ internal sealed class VerifiedTimelineContinuation
         DurableConfirmation previous, int timeline, string? replicationConnection, string? postgresBinDirectory, CancellationToken token)
     {
         if (timeline <= previous.Timeline) throw new IOException("恢复时间线没有合法后继关系。");
+        var output = await ReadEvidenceAsync(source, replicationConnection, postgresBinDirectory, timeline, token);
+        var (identity, history) = ReadIdentity(output, previous.SystemIdentifier);
+        if (identity[1] != timeline.ToString(CultureInfo.InvariantCulture))
+            throw new IOException("时间线证据不属于实际恢复集群。");
+        var prefix = $"{timeline:X8}.history\t";
+        if (!history.StartsWith(prefix, StringComparison.Ordinal) ||
+            !TimelineHistoryCoverage.Covers(Encoding.UTF8.GetBytes(history[prefix.Length..]), timeline,
+                previous.Timeline, FileConfirmationStore.Lsn(previous.FlushLsn)))
+            throw new IOException("实际恢复分叉点未覆盖旧持久确认。");
+        return new(previous, timeline);
+    }
+
+    internal static async Task VerifyIdentityAsync(NpgsqlDataSource source, string systemIdentifier,
+        string replicationConnection, string postgresBinDirectory, CancellationToken token)
+    {
+        var output = await ReadEvidenceAsync(source, replicationConnection, postgresBinDirectory, null, token);
+        _ = ReadIdentity(output, systemIdentifier);
+    }
+
+    private static async Task<string> ReadEvidenceAsync(NpgsqlDataSource source, string? replicationConnection,
+        string? postgresBinDirectory, int? timeline, CancellationToken token)
+    {
         var database = new NpgsqlConnectionStringBuilder(source.ConnectionString);
         var replication = new NpgsqlConnectionStringBuilder(replicationConnection ?? source.ConnectionString)
         { Pooling = false, Timeout = 3, CommandTimeout = 10 };
         if (!string.Equals(database.Host, replication.Host, StringComparison.OrdinalIgnoreCase) || database.Port != replication.Port ||
-            database.Database != replication.Database || database.SslMode != replication.SslMode)
+            database.SslMode != replication.SslMode)
             throw new IOException("时间线连接必须指向相同数据库端点及 TLS 边界。");
         if (string.IsNullOrWhiteSpace(postgresBinDirectory) || !Path.IsPathFullyQualified(postgresBinDirectory))
             throw new IOException("时间线核对需要受保护的 PostgreSQL 工具目录。");
@@ -50,27 +72,24 @@ internal sealed class VerifiedTimelineContinuation
             ["PGOPTIONS"] = ""
         };
         static string Quote(string value) => "'" + value.Replace("\\", "\\\\").Replace("'", "\\'") + "'";
-        var result = await new ExternalProcessRunner().RunAsync(executable,
-            ["-X", "-w", "-A", "-t", "-F", "\t", "-v", "ON_ERROR_STOP=1",
-             "--dbname", "replication=true dbname=" + Quote(replication.Database ?? "postgres"),
-             "-c", "IDENTIFY_SYSTEM", "-c", $"TIMELINE_HISTORY {timeline.ToString(CultureInfo.InvariantCulture)}"],
+        List<string> arguments = ["-X", "-w", "-A", "-t", "-F", "\t", "-v", "ON_ERROR_STOP=1",
+            "--dbname", "replication=true dbname=" + Quote(replication.Database ?? "postgres"), "-c", "IDENTIFY_SYSTEM"];
+        if (timeline is { } target) arguments.AddRange(["-c", $"TIMELINE_HISTORY {target.ToString(CultureInfo.InvariantCulture)}"]);
+        var result = await new ExternalProcessRunner().RunAsync(executable, arguments,
             environment, TimeSpan.FromSeconds(10), token);
         if (result.ExitCode != 0 || Encoding.UTF8.GetByteCount(result.StandardOutput) > 17000)
             throw new IOException("实际 PostgreSQL 时间线证据读取失败。");
-        var output = result.StandardOutput.Replace("\r\n", "\n");
+        return result.StandardOutput.Replace("\r\n", "\n");
+    }
+
+    private static (string[] Identity, string Remaining) ReadIdentity(string output, string expectedSystem)
+    {
         var identityEnd = output.IndexOf('\n');
         if (identityEnd < 0) throw new IOException("实际集群身份缺失。");
         var identity = output[..identityEnd].Split('\t');
-        if (identity.Length != 4 || identity[0] != previous.SystemIdentifier ||
-            identity[1] != timeline.ToString(CultureInfo.InvariantCulture) || identity[3].Length != 0)
+        if (identity.Length != 4 || identity[0] != expectedSystem || identity[3].Length != 0)
             throw new IOException("时间线证据不属于实际恢复集群。");
-        var history = output[(identityEnd + 1)..];
-        var prefix = $"{timeline:X8}.history\t";
-        if (!history.StartsWith(prefix, StringComparison.Ordinal) ||
-            !TimelineHistoryCoverage.Covers(Encoding.UTF8.GetBytes(history[prefix.Length..]), timeline,
-                previous.Timeline, FileConfirmationStore.Lsn(previous.FlushLsn)))
-            throw new IOException("实际恢复分叉点未覆盖旧持久确认。");
-        return new(previous, timeline);
+        return (identity, output[(identityEnd + 1)..]);
     }
 }
 

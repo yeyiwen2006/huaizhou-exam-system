@@ -78,14 +78,15 @@ public sealed class PostgresBusinessConfirmation(NpgsqlDataSource source, FileCo
         // Reuse the same content-and-change-verified inventory as business confirmation.
         // An unchanged maintenance tick must not hash and flush every resource again.
         if (peer is not null) await peer.SynchronizeResourcesAsync(resourcesDirectory, _resources.Read(), token);
-        await ConfirmCoreAsync(token, TimeSpan.FromSeconds(10), maintenance: true);
+        await ConfirmCoreAsync(token, TimeSpan.FromSeconds(10), maintenance: true, idleTick: true);
     }
     public Task ConfirmAsync(CancellationToken token) =>
         ConfirmCoreAsync(token, TimeSpan.FromMilliseconds(750), maintenance: false);
     public Task<ConfirmationHead> ConfirmReplicationAsync(CancellationToken token) =>
         ConfirmCoreAsync(token, TimeSpan.FromSeconds(10), maintenance: true);
 
-    private async Task<ConfirmationHead> ConfirmCoreAsync(CancellationToken token, TimeSpan peerBudget, bool maintenance)
+    private async Task<ConfirmationHead> ConfirmCoreAsync(CancellationToken token, TimeSpan peerBudget, bool maintenance,
+        bool idleTick = false)
     {
         await _gate.WaitAsync(token);
         var ownsLocalGate = true;
@@ -96,8 +97,12 @@ public sealed class PostgresBusinessConfirmation(NpgsqlDataSource source, FileCo
             locked = await store.LockAsync(token);
             var previous = store.Read();
             await using var connection = await source.OpenConnectionAsync(token);
-            await using (var transaction = await connection.BeginTransactionAsync(token))
+            // Background maintenance may acknowledge an already-flushed position. A foreground
+            // write, the first head and a changed resource snapshot still require a local fence.
+            var observeFlush = idleTick && previous is { Confirmed: true } && previous.Record.ResourcesDigest == resources;
+            if (!observeFlush)
             {
+                await using var transaction = await connection.BeginTransactionAsync(token);
                 // This fence must flush locally even if the configured synchronous standby is absent.
                 // A healthy peer adds a second durable copy. Its absence cannot block local success.
                 await using var durability = new NpgsqlCommand("SET LOCAL synchronous_commit=local", connection, transaction);
@@ -112,12 +117,16 @@ public sealed class PostgresBusinessConfirmation(NpgsqlDataSource source, FileCo
                 if (await fence.ExecuteNonQueryAsync(token) != 1) throw new IOException("确认时权威活动节点不匹配。");
                 await transaction.CommitAsync(token);
             }
-            await using var command = new NpgsqlCommand("""
+            var readPosition = """
                 SELECT s.protection_mode,s.state_version,c.system_identifier::text,p.timeline_id,
                        pg_current_wal_flush_lsn()::text,pg_is_in_recovery(),current_database()
                 FROM exam.server_state s CROSS JOIN pg_control_system() c CROSS JOIN pg_control_checkpoint() p
                 WHERE s.server_id=$1 AND s.active_node_id=$2 AND s.server_epoch=$3
-                """, connection);
+                """;
+            if (observeFlush)
+                readPosition += " AND s.protection_mode IN ('SynchronousDualNode','EmergencySingleNode','Recovering')" +
+                                " AND current_setting('fsync')='on' AND current_setting('full_page_writes')='on'";
+            await using var command = new NpgsqlCommand(readPosition, connection);
             command.Parameters.AddWithValue(serverId); command.Parameters.AddWithValue(primaryNodeId); command.Parameters.AddWithValue(epoch);
             DurableConfirmation record;
             await using (var row = await command.ExecuteReaderAsync(token))
@@ -131,8 +140,14 @@ public sealed class PostgresBusinessConfirmation(NpgsqlDataSource source, FileCo
             if (_resources.Read() != resources) throw new IOException("确认期间资源发生变化。");
             // Publish local durability before any network wait. Independent management and
             // business producers share only this short local critical section.
-            await store.SaveAsync(new(record, true), token, continuation);
             var local = new ConfirmationHead(record, true);
+            if (observeFlush && previous is not null &&
+                record with { Id = previous.Record.Id, Mode = previous.Record.Mode } == previous.Record)
+            {
+                local = previous;
+                record = record with { Id = previous.Record.Id };
+            }
+            else await store.SaveAsync(local, token, continuation);
             locked.Dispose(); locked = null;
             await connection.DisposeAsync();
             _gate.Release(); ownsLocalGate = false;
@@ -165,7 +180,7 @@ public sealed class PostgresBusinessConfirmation(NpgsqlDataSource source, FileCo
                 }
             }
             token.ThrowIfCancellationRequested();
-            if (record.Mode == ProtectionMode.SynchronousDualNode)
+            if (record.Mode == ProtectionMode.SynchronousDualNode && local.Record != record)
             {
                 locked = await store.LockAsync(token);
                 // A later local commit wins. An old ACK never replaces a newer boundary.
@@ -175,7 +190,8 @@ public sealed class PostgresBusinessConfirmation(NpgsqlDataSource source, FileCo
             return new(record, true);
         }
         catch (OperationCanceledException) when (token.IsCancellationRequested) { throw; }
-        catch (Exception) { throw new DomainRuleException(ErrorCodes.ServiceRecovering, "持久确认尚未完成，保留原请求重试。", retryable: true); }
+        catch (Exception error)
+        { throw new DomainRuleException(ErrorCodes.ServiceRecovering, "持久确认尚未完成，保留原请求重试。", retryable: true, innerException: error); }
         finally { locked?.Dispose(); if (ownsLocalGate) _gate.Release(); }
     }
 
@@ -239,7 +255,8 @@ public sealed class PostgresStandbyConfirmation(NpgsqlDataSource source, FileCon
                 throw new IOException("备节点资源在确认期间改变。");
             var continuation = previous is not null && previous.Record.Timeline != record.Timeline
                 ? await VerifiedTimelineContinuation.ReadAsync(source, previous.Record, record.Timeline, timelineConnection, postgresBinDirectory, token) : null;
-            await store.SaveAsync(new(record, true), token, continuation);
+            var confirmed = new ConfirmationHead(record, true);
+            if (confirmed != previous) await store.SaveAsync(confirmed, token, continuation);
             return record;
         }
         finally { _gate.Release(); }
@@ -251,7 +268,8 @@ public sealed class PostgresStandbyConfirmation(NpgsqlDataSource source, FileCon
     public void Dispose() => _resources.Dispose();
 
     public static async Task VerifyPositionAsync(NpgsqlDataSource source, DurableConfirmation record,
-        string standbyNodeId, CancellationToken token, string? timelineConnection = null, string? postgresBinDirectory = null)
+        string standbyNodeId, CancellationToken token, string? timelineConnection = null, string? postgresBinDirectory = null,
+        bool isolatedTakeover = false)
     {
         await using var connection = await source.OpenConnectionAsync(token);
         await using var command = new NpgsqlCommand("""
@@ -269,8 +287,9 @@ public sealed class PostgresStandbyConfirmation(NpgsqlDataSource source, FileCon
             row.GetString(3) != record.SystemIdentifier ||
             row.GetString(5) != record.PrimaryNodeId || row.GetInt64(6) != record.Epoch ||
             row.GetString(7) is not ("SynchronousDualNode" or "EmergencySingleNode" or "Recovering") || row.GetInt64(8) < record.StateVersion || row.GetString(9) != "Standby" ||
-            row.GetString(10) != record.DatabaseName || row.IsDBNull(11) ||
-            FileConfirmationStore.Lsn(row.GetString(11)) < FileConfirmationStore.Lsn(record.FlushLsn))
+            row.GetString(10) != record.DatabaseName ||
+            (row.IsDBNull(11) ? !isolatedTakeover :
+                FileConfirmationStore.Lsn(row.GetString(11)) < FileConfirmationStore.Lsn(record.FlushLsn)))
             throw new IOException("实际备库未覆盖确认边界或身份不匹配。");
         var timeline = row.GetInt32(4);
         await row.DisposeAsync();
