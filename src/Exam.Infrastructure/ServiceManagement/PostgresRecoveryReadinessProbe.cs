@@ -348,10 +348,18 @@ public sealed class PostgresRecoveryReadinessProbe(NpgsqlDataSource source, IPac
             UNION ALL SELECT 1 FROM exam.final_submissions f
              WHERE NOT EXISTS (SELECT 1 FROM exam.grading_outbox g WHERE g.submission_id = f.submission_id AND g.grading_version = f.grading_version)
             """, connection, transaction, token)) return false;
+        // Physical backups can predate the versioned-final migration. Compare the actual
+        // version whenever present, including NULL for receipts from older clients.
+        await using var versionColumn = new NpgsqlCommand("""
+            SELECT EXISTS (SELECT FROM pg_attribute WHERE attrelid = 'exam.final_submissions'::regclass
+                           AND attname = 'answer_version' AND NOT attisdropped)
+            """, connection, transaction);
+        var hasVersion = await versionColumn.ExecuteScalarAsync(token) is true;
         var submissions = new Dictionary<string, FinalSubmission>(StringComparer.Ordinal);
-        await using (var command = new NpgsqlCommand("""
+        await using (var command = new NpgsqlCommand($"""
             SELECT submission_id, exam_id, candidate_id, participation_id, device_id, authorization_version, paper_version,
-                   frozen_answers::text, received_at, receipt_id, grading_version FROM exam.final_submissions
+                   frozen_answers::text, received_at, receipt_id, grading_version,
+                   {(hasVersion ? "answer_version" : "NULL::bigint")} FROM exam.final_submissions
             """, connection, transaction))
         await using (var reader = await command.ExecuteReaderAsync(token))
             while (await reader.ReadAsync(token))
@@ -361,7 +369,8 @@ public sealed class PostgresRecoveryReadinessProbe(NpgsqlDataSource source, IPac
                 var receipt = new SubmissionReceipt(reader.GetString(9), reader.GetString(0), reader.GetString(1), reader.GetString(2),
                     reader.GetString(3), reader.GetFieldValue<DateTimeOffset>(8), reader.GetInt64(6), reader.GetInt64(10));
                 submissions.Add(reader.GetString(0), new(reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetString(3),
-                    reader.GetString(4), reader.GetInt64(5), reader.GetInt64(6), answers, receipt.ReceivedAt, receipt));
+                    reader.GetString(4), reader.GetInt64(5), reader.GetInt64(6), answers, receipt.ReceivedAt, receipt)
+                    { AnswerVersion = reader.IsDBNull(11) ? null : reader.GetInt64(11) });
             }
         var evidenced = new HashSet<string>(StringComparer.Ordinal);
         await using var replayCommand = new NpgsqlCommand("SELECT exam_id, candidate_id, participation_id, result_payload::text FROM exam.submission_idempotency", connection, transaction);

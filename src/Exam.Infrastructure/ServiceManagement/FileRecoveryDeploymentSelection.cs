@@ -1,6 +1,7 @@
 using System.Text.Json;
 using Exam.Contracts.Common;
 using Exam.Contracts.ServiceManagement;
+using Npgsql;
 
 namespace Exam.Infrastructure.ServiceManagement;
 
@@ -132,6 +133,25 @@ public sealed class FileRecoveryDeploymentSelection
         return result;
     }
 
+    public static string ResolveBackupConnection(Func<string, string?> get, string serverId, string nodeId, long epoch)
+    {
+        var recovery = ReadConfigured(get, serverId, nodeId, epoch)?.ConnectionReference == "ExamRecovery";
+        var reference = recovery ? "ExamRecovery" : "Exam";
+        var source = get("ConnectionStrings:" + reference);
+        if (string.IsNullOrWhiteSpace(source)) throw new InvalidOperationException("备份缺少当前使用的数据库连接。");
+        // pg_basebackup needs a physical replication login. An activated recovery database
+        // has its own credentials and must never inherit the original cluster's endpoint.
+        var physical = get($"ConnectionStrings:{reference}Backup") ??
+            (recovery ? null : get($"HighAvailability:Nodes:{nodeId}:ReplicationConnectionString"));
+        if (string.IsNullOrWhiteSpace(physical)) return source;
+        var current = new NpgsqlConnectionStringBuilder(source);
+        var backup = new NpgsqlConnectionStringBuilder(physical);
+        if (string.IsNullOrWhiteSpace(current.Host) || current.Host.Contains(',') ||
+            !string.Equals(current.Host, backup.Host, StringComparison.OrdinalIgnoreCase) || current.Port != backup.Port)
+            throw new InvalidOperationException("备份复制连接的主机和端口必须与当前数据库一致。");
+        return physical;
+    }
+
     public static string? ResolveResources(Func<string, string?> get, string serverId, string nodeId, long epoch)
     {
         var selection = ReadConfigured(get, serverId, nodeId, epoch);
@@ -146,7 +166,9 @@ public sealed class FileRecoveryDeploymentSelection
     {
         var selection = ReadConfigured(get, serverId, nodeId, epoch);
         var reference = selection?.ConnectionReference == "ExamRecovery" ? "ExamRecoveryTimeline" : "ExamTimeline";
-        return get("ConnectionStrings:" + reference) ?? ResolveConnection(get, serverId, nodeId, epoch);
+        return get("ConnectionStrings:" + reference) ??
+            (reference == "ExamTimeline" ? get($"HighAvailability:Nodes:{nodeId}:ReplicationConnectionString") : null) ??
+            ResolveConnection(get, serverId, nodeId, epoch);
     }
 }
 

@@ -52,7 +52,7 @@
 
 业务配置接线示例见 `appsettings.business.example.json`。业务和管理宿主须显式配置相同的 `Management:ServiceConfigurationPath`，业务节点身份须与文件一致。业务进程每次启动读取完整文件，并实际使用其中的 `bindAddress`（IP 地址或 `localhost`）和 `httpsPort` 监听 HTTPS；TLS 证书及其密码仍由独立受保护的 `Kestrel:Certificates:Default` 配置提供，示例不含密码或连接串。托管方式拒绝同时设置 `Urls`、`HTTP_PORTS`、`HTTPS_PORTS`、`preferHostingUrls=true` 或 `Kestrel:Endpoints`，避免额外监听或旧端口覆盖文件。未配置该路径的已有业务部署保留原有启动方式，但新管理宿主不能据此确认托管启动成功。
 
-`dataDirectory` 是业务启动时实际检查路径、可用空间及持久写入的存储检查目录；修改它不会重定向 PostgreSQL、搬迁数据库或改动现有资源目录。业务侧空间下限使用自身受保护配置的 `Management:MinimumAvailableBytes`，默认 1 GiB。`highAvailabilityEnabled=true` 要求当前同节点、同代次的权威保护模式为 `SynchronousDualNode`，启动恢复门禁和每次业务就绪查询均执行检查；设为 `false` 仅取消这项附加要求，不会启用应急模式、提升节点或绕过既有写入权限。主备状态仍由已授权的主备流程管理。
+`dataDirectory` 用来检查目录能否写入、剩余空间是否够用。改它不会搬迁数据库或试题。业务配置的 `Management:MinimumAvailableBytes` 默认是 1 GiB。双机设 `highAvailabilityEnabled=true`，启动和查询就绪状态时会核对活动节点、代次和保护状态。备机失联时当前主机仍可在单机状态下收卷。修改这个开关不会提升备机，接管请用“服务器管理”。
 
 业务 `/health/ready` 在全部现有检查通过后返回实际加载的非秘密 `serviceConfiguration` 快照。管理端按本次期望配置逐字段、逐版本核对；旧宿主缺少该证据或字段不一致时不报告启动成功。探测保留 `Management:BusinessReadyEndpoint` 的 HTTPS 证书主机名及 `/health/ready` 路径，端口使用持久配置中的 `httpsPort`。保存配置只表示文件已持久化，启动成功还必须取得这份实际应用证据；修改配置后需按既有停机、保存和启动流程处理。
 

@@ -185,21 +185,31 @@ public sealed class ExamEventHub(
             throw new HubException("实时连接数已达服务器上限。");
         }
 
-        if (replacedConnectionId is not null)
+        try
         {
-            await Clients.Client(replacedConnectionId).SendAsync(
-                "ConnectionReplaced",
-                "同一参加考试授权已建立新连接。",
+            if (replacedConnectionId is not null)
+            {
+                await Clients.Client(replacedConnectionId).SendAsync(
+                    "ConnectionReplaced",
+                    "同一参加考试授权已建立新连接。",
+                    Context.ConnectionAborted);
+            }
+            await Groups.AddToGroupAsync(
+                Context.ConnectionId,
+                GroupName(request.ParticipationId),
                 Context.ConnectionAborted);
+            if (presence is not null)
+                await presence.HubConnectedAsync(request.DeviceId, Context.ConnectionId, Context.ConnectionAborted);
+            await SendDueAsync(connection, Context.ConnectionAborted);
+            await base.OnConnectedAsync();
         }
-        await Groups.AddToGroupAsync(
-            Context.ConnectionId,
-            GroupName(request.ParticipationId),
-            Context.ConnectionAborted);
-        if (presence is not null)
-            await presence.HubConnectedAsync(request.DeviceId, Context.ConnectionId, Context.ConnectionAborted);
-        await SendDueAsync(connection, Context.ConnectionAborted);
-        await base.OnConnectedAsync();
+        catch
+        {
+            // A failed handshake may never reach OnDisconnectedAsync. Never leave a
+            // dead connection claiming retries for a command that the student cannot see.
+            connections.Remove(Context.ConnectionId);
+            throw;
+        }
     }
 
     public override async Task OnDisconnectedAsync(Exception? exception)

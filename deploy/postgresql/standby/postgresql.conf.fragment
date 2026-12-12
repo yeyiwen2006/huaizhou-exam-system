@@ -1,4 +1,19 @@
 # PostgreSQL 18 standby fragment. pg_basebackup --write-recovery-conf creates standby.signal.
+# The same node must accept hostssl connections now and serve WAL after promotion.
+# Configure this server's own ssl_cert_file and ssl_key_file outside the replicated directory.
+ssl = on
+wal_level = replica
+max_wal_senders = 10
+max_replication_slots = 10
+wal_keep_size = '4096MB'
+max_slot_wal_keep_size = '8192MB'
+fsync = on
+full_page_writes = on
+synchronous_standby_names = ''
+synchronous_commit = local
+archive_mode = on
+archive_timeout = '60s'
+archive_command = '"{{ARCHIVE_SHELL}}" -NoProfile -NonInteractive -File "{{DEPLOY_ROOT}}/scripts/Invoke-WalArchiveCommand.ps1" "%p" "%f" "{{ARCHIVE_ROOT}}"'
 hot_standby = on
 primary_conninfo = 'host={{PRIMARY_ADDRESS}} port=5432 user={{REPLICATION_USER}} application_name={{STANDBY_APPLICATION_NAME}} sslmode=verify-full sslrootcert=''{{CA_CERTIFICATE_PATH}}'''
 primary_slot_name = '{{REPLICATION_SLOT}}'

@@ -38,6 +38,19 @@ if (-not [int]::TryParse([string]$management.HttpsPort, [ref]$port) -or $port -l
 $address = [UriBuilder]::new('https', $HostName.Trim('[', ']'), $port)
 if ($port -eq 443) { $address.Port = -1 }
 $connection = [ordered]@{ address = $address.Uri.AbsoluteUri; serverId = $serverId.Trim(); nodeId = $nodeId.Trim() }
+function Get-ExamBusinessAddress($Settings, [string]$ExpectedNode) {
+    $configured = [string]$Settings.HighAvailability.Nodes.$ExpectedNode.BusinessHttpsUrl
+    if ([string]::IsNullOrWhiteSpace($configured)) { return }
+    $uri = $null
+    if (-not [Uri]::TryCreate($configured, [UriKind]::Absolute, [ref]$uri) -or
+        $uri.Scheme -ne 'https' -or -not $uri.Host -or $uri.Port -lt 1 -or
+        $uri.UserInfo -or $uri.Query -or $uri.Fragment -or $uri.AbsolutePath -ne '/') {
+        throw 'BusinessHttpsUrl must be an HTTPS root address without credentials, query or fragment.'
+    }
+    return $uri.AbsoluteUri
+}
+$businessAddress = Get-ExamBusinessAddress $configuration $connection.nodeId
+if ($businessAddress) { $connection['businessAddress'] = $businessAddress }
 $hasPeerConfiguration = -not [string]::IsNullOrWhiteSpace($PeerManagementConfigurationPath)
 $hasPeerHost = -not [string]::IsNullOrWhiteSpace($PeerHostName)
 if ($hasPeerConfiguration -ne $hasPeerHost) { throw 'Supply both PeerManagementConfigurationPath and PeerHostName for a two-node deployment.' }
@@ -65,6 +78,11 @@ if ($hasPeerConfiguration) {
     if ($peerAddress.Uri -eq $address.Uri) { throw 'Primary and standby management endpoints must differ.' }
     $connection['peerAddress'] = $peerAddress.Uri.AbsoluteUri
     $connection['peerNodeId'] = $peerNodeId.Trim()
+    $peerBusinessAddress = Get-ExamBusinessAddress $peerConfiguration $connection.peerNodeId
+    if ($peerBusinessAddress) {
+        if ($businessAddress -and $businessAddress -eq $peerBusinessAddress) { throw 'Business endpoints must differ.' }
+        $connection['peerBusinessAddress'] = $peerBusinessAddress
+    }
 }
 $temporary = Join-Path $outputDirectory ('.management-connection-' + [guid]::NewGuid().ToString('N') + '.tmp')
 try {

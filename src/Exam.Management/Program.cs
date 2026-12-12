@@ -126,7 +126,9 @@ public static class ManagementEntryPoint
                     Required("ConnectionStrings:ExamRecovery"), CurrentEpoch()).RunAsync(await store.LoadAsync(token), token)).Passed,
                 ArchiveReplay() is not null);
             PostgresBackupCoordinator CreateBackups() => new(new PostgresBackupOptions(
-                Required("Backup:PostgresBinDirectory"), SelectedConnection() ?? "", Required("Backup:AllowedBackupRoot"),
+                Required("Backup:PostgresBinDirectory"),
+                FileRecoveryDeploymentSelection.ResolveBackupConnection(SelectedConfiguration, serverId, nodeId, CurrentEpoch()),
+                Required("Backup:AllowedBackupRoot"),
                 Required("Backup:RestoreStagingRoot"),
                 FileRecoveryDeploymentSelection.ResolveResources(SelectedConfiguration, serverId, nodeId, CurrentEpoch())
                     ?? throw new InvalidOperationException("备份资源未配置。"), Required("Backup:ProtectedConfigurationDirectory"),

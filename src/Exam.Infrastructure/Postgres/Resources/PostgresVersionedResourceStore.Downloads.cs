@@ -29,6 +29,7 @@ public sealed partial class PostgresVersionedResourceStore
     // resource row and the publication revision together in one PostgreSQL snapshot.
     private const long MaxCachedBytes = 128L * 1024 * 1024;
     private readonly object _downloadGate = new();
+    private readonly SemaphoreSlim _coldDownload = new(1, 1);
     private readonly Dictionary<string, CachedPackage> _downloads = new(StringComparer.Ordinal);
     private long _cachedBytes;
     private long _useOrder;
@@ -67,17 +68,38 @@ public sealed partial class PostgresVersionedResourceStore
     private async Task<EncryptedPackageDownload?> ReadDownloadAsync(
         NpgsqlCommand command, string resourceId, CancellationToken cancellationToken)
     {
-        CachedPackage? cached;
-        lock (_downloadGate)
+        var cached = Lookup();
+        if (cached is not null) return await ReadAuthorizedAsync(command, resourceId, cached, cancellationToken);
+
+        // A room can request the same large ciphertext simultaneously. Wait before
+        // renting a connection and still check each student's own authorization.
+        await _coldDownload.WaitAsync(cancellationToken);
+        try { return await ReadAuthorizedAsync(command, resourceId, Lookup(), cancellationToken); }
+        finally { _coldDownload.Release(); }
+
+        CachedPackage? Lookup()
         {
-            if (_downloads.TryGetValue(resourceId, out cached)) cached.LastUse = ++_useOrder;
+            lock (_downloadGate)
+            {
+                if (!_downloads.TryGetValue(resourceId, out var entry)) return null;
+                entry.LastUse = ++_useOrder;
+                return entry;
+            }
         }
+    }
+
+    private async Task<EncryptedPackageDownload?> ReadAuthorizedAsync(
+        NpgsqlCommand command, string resourceId, CachedPackage? cached, CancellationToken cancellationToken)
+    {
         command.Parameters.AddWithValue("cached_revision", cached?.Revision ?? -1L);
-        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        // Sequential access avoids buffering the entire row in addition to the output array.
+        await using var reader = await command.ExecuteReaderAsync(System.Data.CommandBehavior.SequentialAccess, cancellationToken);
         if (!await reader.ReadAsync(cancellationToken)) return null;
-        var bytes = reader.IsDBNull(3) ? cached!.Bytes :
-            Remember(resourceId, reader.GetInt64(2), reader.GetFieldValue<byte[]>(3));
-        return new(resourceId, reader.GetInt64(1), bytes);
+        var version = reader.GetInt64(1);
+        var revision = reader.GetInt64(2);
+        var bytes = await reader.IsDBNullAsync(3, cancellationToken) ? cached!.Bytes :
+            Remember(resourceId, revision, await reader.GetFieldValueAsync<byte[]>(3, cancellationToken));
+        return new(resourceId, version, bytes);
     }
 
     private byte[] Remember(string resourceId, long revision, byte[] bytes)
