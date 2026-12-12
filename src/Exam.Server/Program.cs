@@ -80,24 +80,32 @@ app.MapGet("/health/ready", async (
 
     var readiness = await app.Services.GetRequiredService<PostgresReadinessProbe>()
         .CheckAsync(cancellationToken);
+    if (!readiness.Ready)
+        return Results.Json(new { status = "recovering", reason = readiness.Reason }, statusCode: 503);
     var recovery = app.Services.GetRequiredService<BusinessRecoveryGuard>().Snapshot;
     if (!recovery.Ready)
-        return Results.Json(new { status = "recovering", reason = "启动恢复核对尚未通过。" }, statusCode: 503);
+    {
+        // Report only fixed check identifiers. Never return exception text, records or paths.
+        var failedChecks = recovery.Checks.Where(check => check.BlocksWrites && !check.Passed)
+            .Select(check => check.Name).Where(name => name is "activation-sequences" or "version-projections"
+                or "published-resources" or "submission-receipts" or "reliable-events" or "paper-materials"
+                or "recovery-snapshot" or "managed-protection" or "recovery-wal-replay" or "active-node-authority")
+            .ToArray();
+        return Results.Json(new { status = "recovering", reason = "启动恢复核对尚未通过。", failedChecks }, statusCode: 503);
+    }
     if (managedServiceConfiguration is not null &&
         !(await managedServiceConfiguration.CheckProtectionAsync(app.Services.GetRequiredService<Npgsql.NpgsqlDataSource>(), cancellationToken)).Passed)
         return Results.Json(new { status = "recovering", reason = "当前权威保护状态不满足本机服务配置。" }, statusCode: 503);
     // A health observation must not create a write fence or cancel background peer catch-up.
     // Business responses retain their own durable confirmation in the request middleware.
-    return readiness.Ready
-        ? Results.Ok(new
-        {
-            status = "ready",
-            configuredIdentity.ServerId,
-            configuredIdentity.NodeId,
-            configuredIdentity.ServerEpoch,
-            serviceConfiguration = managedServiceConfiguration?.Value
-        })
-        : Results.Json(new { status = "recovering", reason = readiness.Reason }, statusCode: 503);
+    return Results.Ok(new
+    {
+        status = "ready",
+        configuredIdentity.ServerId,
+        configuredIdentity.NodeId,
+        configuredIdentity.ServerEpoch,
+        serviceConfiguration = managedServiceConfiguration?.Value
+    });
 });
 app.MapExamApi();
 app.MapStandbyConfirmation();

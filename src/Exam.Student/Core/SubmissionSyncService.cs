@@ -550,9 +550,14 @@ public sealed class SubmissionSyncService(
 
     private TimeSpan ScheduleRetry(string message)
     {
-        var delay = runtime.HasFixedSubmission
-            ? TimeSpan.FromSeconds(Math.Min(3 * Math.Pow(2, _uploadRetryCount), 60)) : RetryInterval;
-        if (runtime.HasFixedSubmission) _uploadRetryCount = Math.Min(_uploadRetryCount + 1, 5);
+        var delay = RetryInterval;
+        if (runtime.HasFixedSubmission)
+        {
+            // After a school-wide outage, do not send every frozen paper again on the same second.
+            var maximum = Math.Min(3 << _uploadRetryCount, 60);
+            delay = TimeSpan.FromSeconds(maximum * (0.8 + 0.2 * Random.Shared.NextDouble()));
+            _uploadRetryCount = Math.Min(_uploadRetryCount + 1, 5);
+        }
         SetPhase(SubmissionSyncPhase.WaitingRetry, $"{message}；约 {Math.Ceiling(delay.TotalSeconds)} 秒后重试。");
         return delay;
     }

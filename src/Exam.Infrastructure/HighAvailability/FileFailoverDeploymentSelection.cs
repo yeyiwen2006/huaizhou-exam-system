@@ -117,8 +117,10 @@ public sealed class FileFailoverDeploymentSelection(string path)
             ["ConnectionStrings:Exam"] = local,
             ["ConnectionStrings:ExamStandby"] = selection.ActiveNodeId == nodeId ? other : local,
             // An old separately configured timeline connection must not observe the previous primary.
-            ["ConnectionStrings:ExamTimeline"] = configuration($"HighAvailability:Nodes:{nodeId}:TimelineConnectionString") ?? local,
+            ["ConnectionStrings:ExamTimeline"] = configuration($"HighAvailability:Nodes:{nodeId}:TimelineConnectionString") ??
+                configuration($"HighAvailability:Nodes:{nodeId}:ReplicationConnectionString") ?? local,
             ["ConnectionStrings:ExamStandbyTimeline"] = configuration($"HighAvailability:Nodes:{standby}:TimelineConnectionString") ??
+                configuration($"HighAvailability:Nodes:{standby}:ReplicationConnectionString") ??
                 (standby == nodeId ? local : other),
             ["Backup:VersionedResourcesDirectory"] = Node(nodeId, "ResourcesDirectory"),
             ["PackageSecurity:CertificateThumbprint"] = Node(nodeId, "CertificateThumbprint"),

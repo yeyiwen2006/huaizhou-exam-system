@@ -320,10 +320,21 @@ public sealed partial class HttpStudentApi : IStudentApi, IStudentPresenceApi, I
         long identityGeneration;
         long generation;
         lock (_connectionGate) { identityGeneration = _identityGeneration; generation = _connectionGeneration; }
+        var queueFull = false;
         async Task<ApiEnvelope<T>> ObserveOnceAsync(CancellationToken attemptToken)
         {
             var started = time?.GetTimestamp() ?? 0;
-            var response = await SendOnceAsync<T>(method, path, bytes, authenticated, identityGeneration, attemptToken);
+            var (response, retryAfter) = await SendOnceAsync<T>(method, path, bytes, authenticated, identityGeneration, attemptToken);
+            // Only admission control supplies Retry-After before executing the request.
+            // Spread one retry across seats without changing the request ID or answer bytes.
+            // Clock and presence already have their own periodic refresh.
+            if (retryAfter is { } delay && delay >= TimeSpan.Zero && delay <= TimeSpan.FromSeconds(3) &&
+                typeof(T) != typeof(ServerTimeSnapshot) && !path.StartsWith("/api/v1/student/presence", StringComparison.Ordinal))
+            {
+                await Task.Delay(delay + TimeSpan.FromMilliseconds(Random.Shared.Next(100, 751)), attemptToken);
+                (response, retryAfter) = await SendOnceAsync<T>(method, path, bytes, authenticated, identityGeneration, attemptToken);
+            }
+            queueFull = retryAfter.HasValue;
             if (time is not null)
             {
                 var received = time.GetTimestamp();
@@ -380,13 +391,13 @@ public sealed partial class HttpStudentApi : IStudentApi, IStudentPresenceApi, I
             if (!await TryReconnectAsync(identityGeneration, generation, ct)) throw;
             return await AttemptAsync();
         }
-        if (result.Error?.Code is ErrorCodes.NotActiveServer or ErrorCodes.ServiceRecovering or ErrorCodes.StaleServerEpoch or ErrorCodes.ReplicaUnavailable &&
+        if (!queueFull && result.Error?.Code is (ErrorCodes.NotActiveServer or ErrorCodes.ServiceRecovering or ErrorCodes.StaleServerEpoch or ErrorCodes.ReplicaUnavailable) &&
             await TryReconnectAsync(identityGeneration, generation, ct))
             return await AttemptAsync();
         return result;
     }
 
-    private async Task<ApiEnvelope<T>> SendOnceAsync<T>(
+    private async Task<(ApiEnvelope<T> Response, TimeSpan? RetryAfter)> SendOnceAsync<T>(
         HttpMethod method, string path, byte[]? body, bool authenticated, long identityGeneration, CancellationToken ct)
     {
         using var deadline = CancellationTokenSource.CreateLinkedTokenSource(ct);
@@ -400,7 +411,7 @@ public sealed partial class HttpStudentApi : IStudentApi, IStudentPresenceApi, I
         { throw new HttpRequestException("可信服务器探测超时，原登记和答卷已保留。", error); }
     }
 
-    private async Task<ApiEnvelope<T>> SendOnceCoreAsync<T>(
+    private async Task<(ApiEnvelope<T> Response, TimeSpan? RetryAfter)> SendOnceCoreAsync<T>(
         HttpMethod method, string path, byte[]? body, bool authenticated, long identityGeneration, CancellationToken ct)
     {
         HttpRequestMessage message;
@@ -452,7 +463,10 @@ public sealed partial class HttpStudentApi : IStudentApi, IStudentPresenceApi, I
             }
         }
         if (generation != _connectionGeneration) TrustedEndpointChanged?.Invoke(this, EventArgs.Empty);
-        return envelope;
+        var retryAfter = response.StatusCode == System.Net.HttpStatusCode.ServiceUnavailable &&
+            envelope.Error is { Code: ErrorCodes.ServiceRecovering, Retryable: true }
+            ? response.Headers.RetryAfter?.Delta : null;
+        return (envelope, retryAfter);
     }
 
     private void ValidateServer(string serverId, long epoch)

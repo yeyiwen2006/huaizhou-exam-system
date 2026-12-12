@@ -13,23 +13,33 @@ public static class ManagementCli
         errors ??= Console.Error;
         try
         {
-            string? endpoint = null, serverId = null, nodeId = null, inputPath = null, requestId = null, sourceDirectory = null;
+            string? endpoint = null, serverId = null, nodeId = null, inputPath = null, requestId = null, sourceDirectory = null, connectionFile = null;
             for (var index = 0; index < arguments.Count; index++)
             {
                 var name = arguments[index];
-                if (name is not ("--management-url" or "--server-id" or "--node-id" or "--input" or "--request-id" or "--source-directory") ||
+                if (name is not ("--management-url" or "--connection" or "--server-id" or "--node-id" or "--input" or "--request-id" or "--source-directory") ||
                     index + 1 >= arguments.Count || arguments[index + 1].StartsWith("--", StringComparison.Ordinal))
                     throw new ArgumentException("管理选项无效或缺少值。");
                 var value = arguments[++index];
                 switch (name)
                 {
                     case "--management-url": endpoint = SetOnce(endpoint, value); break;
+                    case "--connection": connectionFile = SetOnce(connectionFile, value); break;
                     case "--server-id": serverId = SetOnce(serverId, value); break;
                     case "--node-id": nodeId = SetOnce(nodeId, value); break;
                     case "--input": inputPath = SetOnce(inputPath, value); break;
                     case "--request-id": requestId = SetOnce(requestId, value); break;
                     case "--source-directory": sourceDirectory = SetOnce(sourceDirectory, value); break;
                 }
+            }
+            if (connectionFile is not null)
+            {
+                if (endpoint is not null || serverId is not null || nodeId is null)
+                    throw new ArgumentException("使用连接文件时只需指定目标节点。");
+                var target = CampusDiagnostics.ReadNodes(connectionFile).SingleOrDefault(n => n.NodeId == nodeId)
+                    ?? throw new ArgumentException("连接文件里没有这个节点。");
+                endpoint = target.Management.AbsoluteUri;
+                serverId = target.ServerId;
             }
             endpoint ??= Environment.GetEnvironmentVariable("EXAM_MANAGEMENT_URL");
             serverId ??= Environment.GetEnvironmentVariable("EXAM_SERVER_ID");
@@ -59,7 +69,9 @@ public static class ManagementCli
             using var client = clientFactory is null
                 ? new LocalManagementClient(uri, serverId, nodeId, () =>
                     Environment.GetEnvironmentVariable("EXAM_OPERATOR_TOKEN") is { Length: > 0 } configured
-                        ? configured : CliSessionStore.Load(ExamCli.ManagementSessionKind, CliSessionStore.Scope(uri, serverId, nodeId)))
+                        && connectionFile is null ? configured : CliSessionStore.Load(ExamCli.ManagementSessionKind, CliSessionStore.Scope(uri, serverId, nodeId)),
+                    requestTimeout: reads && command is not ("backup-verify" or "operation")
+                        ? Exam.Contracts.ServiceManagement.ManagementTimeouts.Read : Exam.Contracts.ServiceManagement.ManagementTimeouts.Write)
                 : clientFactory(uri, serverId, nodeId);
             return await new LocalManagementCliHandler(client).RunAsync(command, input, requestId,
                 output, errors, token, sourceDirectory);

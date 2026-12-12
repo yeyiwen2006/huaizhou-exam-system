@@ -33,7 +33,18 @@ CLI 登录会话与考务 GUI 分开保存。默认目录是当前 Windows 用�
 
 `health`、`time` 和考试管理命令访问业务地址。`management` 命令访问独立管理服务，即使业务进程停止，仍可读取状态、日志并执行恢复操作。管理服务本身、管理网络和 HTTPS 证书需要可用；远程 CLI 无法启动一台已经断电的服务器。
 
-CLI 显式接收管理地址和身份，不自动读取 GUI 的连接文件。部署人员提供的 `management-connection.json` 位于考务程序旁，可按下列方式读取其中字段。
+先运行 `& $cli diagnose`。它默认读取考务程序旁的 `management-connection.json`，也可用 `--connection 文件路径` 指定文件。未登录时能查两台业务和管理地址是否可达。登录后再运行，可以查看各节点状态和当前主机的排队情况。退出码 0 表示报告生成成功，是否可以收卷要看报告中的就绪结果。
+
+用连接文件时，管理命令必须指定节点名，登录信息按节点保存。这种用法忽略通用的 `EXAM_OPERATOR_TOKEN`。把示例节点名换成实际值。
+
+```powershell
+$file = 'C:\Exam\Admin\management-connection.json'
+& $cli management login --connection $file --node-id school-b
+& $cli management ha-local-status --connection $file --node-id school-b
+& $cli diagnose --connection $file
+```
+
+也可以沿用环境变量。以下命令选择连接文件里排在第一位的节点，操作前先确认它现在的角色。
 
 ```powershell
 $connection = Get-Content -LiteralPath 'C:\Exam\Admin\management-connection.json' -Raw -Encoding UTF8 | ConvertFrom-Json

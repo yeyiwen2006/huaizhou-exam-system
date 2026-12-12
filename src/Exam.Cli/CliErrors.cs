@@ -63,7 +63,7 @@ internal static partial class ExamCli
             gradingPublication = args.Count > 1 && args[0] == "grading" && args[1] == "publish";
             var serverIndex = args.IndexOf("--server");
             var server = serverIndex >= 0 ? args[serverIndex + 1] : Environment.GetEnvironmentVariable(ServerEnvironment);
-            if (args.Count > 0 && args[0] is not ("import" or "management" or "version" or "artifact-info" or "help" or "--help" or "-h" or "error-codes") &&
+            if (args.Count > 0 && args[0] is not ("import" or "management" or "diagnose" or "version" or "artifact-info" or "help" or "--help" or "-h" or "error-codes") &&
                 server is not null && !TryResolveServer(server, out _)) throw new ArgumentException("服务地址无效。");
             errors.JsonFormat = json;
             exit = await DispatchAsync(args.ToArray(), deadline.Token);

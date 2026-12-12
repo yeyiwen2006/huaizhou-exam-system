@@ -63,6 +63,8 @@ foreach ($key in $replacements.Keys) {
 $primaryText = "port = $PrimaryPort`n" + $primaryText.Replace("max_slot_wal_keep_size = '8192MB'", "max_slot_wal_keep_size = '$($MaxSlotWalKeepSizeMB)MB'")
 $primaryText = $primaryText.Replace("archive_timeout = '60s'", "archive_timeout = '$($WalArchiveTimeoutSeconds)s'")
 $standbyText = "listen_addresses = 'localhost,$($standby.ToString())'`nport = $StandbyPort`n" + $standbyText.Replace('port=5432', "port=$PrimaryPort")
+$standbyText = $standbyText.Replace("max_slot_wal_keep_size = '8192MB'", "max_slot_wal_keep_size = '$($MaxSlotWalKeepSizeMB)MB'")
+$standbyText = $standbyText.Replace("archive_timeout = '60s'", "archive_timeout = '$($WalArchiveTimeoutSeconds)s'")
 # Both machines may become primary. Native initialization uses normal SQL on postgres,
 # while WAL streaming and timeline reads use a physical replication connection.
 $addresses = @($primary, $standby, [Net.IPAddress]::Loopback, [Net.IPAddress]::IPv6Loopback)

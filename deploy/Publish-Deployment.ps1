@@ -31,7 +31,7 @@ foreach ($program in $programs.GetEnumerator()) {
     Write-Host "正在生成 $($program.Key) 的 Windows x64 部署文件…"
     & dotnet publish (Join-Path $repository "src/$($program.Key)/$($program.Key).csproj") `
         --configuration Release --runtime win-x64 --self-contained true `
-        -p:RestoreLockedMode=true --output (Join-Path $destination $program.Value)
+        -p:RestoreLockedMode=true -m:1 -p:UseSharedCompilation=false --output (Join-Path $destination $program.Value)
     if ($LASTEXITCODE -ne 0) { throw "$($program.Key) 发布失败，已生成的文件保留在 $destination" }
 }
 
@@ -77,6 +77,7 @@ foreach ($relative in $referenceFiles) {
 }
 Copy-ReleaseFile 'deploy/server/部署说明.md' 'server' '部署说明.md'
 Copy-ReleaseFile 'deploy/admin/README.md' 'admin' '部署说明.md'
+Copy-ReleaseFile 'deploy/admin/Diagnose.cmd' 'admin' '检查两台服务器.cmd'
 $cliGuide = "# 考务 CLI`r`n`r`n运行本目录中的 ``Exam.Cli.exe help`` 查看命令。连接、登录、业务操作与部署排障步骤见[完整使用说明](../docs/cli-usage.md)。`r`n"
 [IO.File]::WriteAllText((Join-Path $destination 'admin/cli/使用说明.md'), $cliGuide, [Text.UTF8Encoding]::new($false))
 Copy-ReleaseFile 'deploy/student/README.md' 'student' '部署说明.md'
@@ -90,8 +91,12 @@ foreach ($client in @('admin', 'student')) {
     [IO.File]::WriteAllText((Join-Path $destination "$client/$title"), $content, [Text.Encoding]::ASCII)
 }
 Copy-Item -LiteralPath (Join-Path $repository '部署指南.md') -Destination (Join-Path $destination '部署指南.md')
+Copy-Item -LiteralPath (Join-Path $repository '故障排查.md') -Destination (Join-Path $destination '故障排查.md')
+Copy-ReleaseFile 'docs/operations/single-server.md' '.'
 foreach ($package in @('server', 'admin', 'student')) {
     Copy-ReleaseFile '部署指南.md' $package
+    Copy-ReleaseFile '故障排查.md' $package
+    Copy-ReleaseFile 'docs/operations/single-server.md' $package
     $zip = Join-Path $destination ("Exam.$package-win-x64.zip")
     [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $destination $package), $zip)
 }
