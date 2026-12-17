@@ -7,7 +7,7 @@ using Exam.Student.Core;
 namespace Exam.Student;
 
 /// <summary>
-/// 学生端入口：组合根 + 启动流程（每次启动均进入连接与登录页）。
+/// 登录进程显示普通窗口，考试进程接收已验证的会话并直接显示选考页。
 /// </summary>
 public partial class App : Application
 {
@@ -29,7 +29,9 @@ public partial class App : Application
 
     public static AppServices Services { get; } = new();
 
-    protected override async void OnStartup(StartupEventArgs e)
+    internal StudentSessionResult? Login { get; init; }
+
+    protected override void OnStartup(StartupEventArgs e)
     {
         base.OnStartup(e);
 
@@ -43,25 +45,23 @@ public partial class App : Application
             ServerTrust.Configure(thumbprint);
         }
 
+        if (Login is { } session)
+        {
+            // 登录流程已保存最新设备登记，设备凭据无需通过进程间通道传递。
+            var device = Services.DeviceStore.Load();
+            if (device is null || device.DeviceId != session.DeviceId ||
+                device.Status != Exam.Contracts.Activation.ActivationStatus.Active)
+                throw new StudentIdentityException("设备登记与当前登录不一致，请重新登录。");
+            Services.ConfigureDevice(device);
+            Services.Session.OnLoggedIn(session);
+            Services.StartClock();
+            Services.StartPresence();
+        }
+
         var shell = new MainWindow();
-        shell.Loaded += OnShellLoaded;
+        if (Login is not null) shell.Loaded += OnShellLoaded;
         MainWindow = shell;
         shell.Show();
-        try
-        {
-            await shell.StartAsync();
-        }
-        catch (DeviceStoreException error)
-        {
-            MessageBox.Show(error.Message, "本机设备信息异常", MessageBoxButton.OK, MessageBoxImage.Error);
-            Shutdown(1);
-        }
-        catch (Exception error) when (error is HttpRequestException or StudentIdentityException)
-        {
-            MessageBox.Show("无法核对可信主备信息，请恢复原服务器连接后重试。原激活登记和答题记录已保留。",
-                "服务器连接尚未就绪", MessageBoxButton.OK, MessageBoxImage.Error);
-            Shutdown(1);
-        }
     }
 
     private static void OnShellLoaded(object sender, RoutedEventArgs e)
@@ -75,11 +75,12 @@ public partial class App : Application
     {
         StudentCrashDiagnostics.TryWrite(AppDataDirectory, e.Exception);
         // 未知异常可能已破坏业务状态，关闭程序并保留本地恢复记录。
-        MessageBox.Show(
-            "程序发生错误，即将关闭。已保存的作答内容不会丢失，请重新启动程序或联系监考人员。",
-            "程序已停止当前操作",
-            MessageBoxButton.OK,
-            MessageBoxImage.Error);
+        if (MainWindow?.IsLoaded == true || Login is null)
+            MessageBox.Show(
+                "程序发生错误，即将关闭。已保存的作答内容不会丢失，请重新启动程序或联系监考人员。",
+                "程序已停止当前操作",
+                MessageBoxButton.OK,
+                MessageBoxImage.Error);
         e.Handled = true;
         Shutdown(1);
     }
@@ -87,7 +88,7 @@ public partial class App : Application
     protected override void OnExit(ExitEventArgs e)
     {
         Services.StopClock();
-        Services.LocalState.Dispose();
+        Services.CloseLocalState();
         if (Services.Api is IDisposable disposable)
         {
             disposable.Dispose();
@@ -120,8 +121,14 @@ public sealed class AppServices
     public IStudentApi Api { get; } = new HttpStudentApi();
     public StudentSession Session { get; } = new();
     public DeviceStore DeviceStore { get; } = new(App.AppDataDirectory);
-    public SqliteLocalStateStore LocalState { get; } =
-        new(Path.Combine(App.AppDataDirectory, "state.db"));
+    // 登录进程只需读取设备登记，答卷数据库由考试进程打开。
+    private readonly Lazy<SqliteLocalStateStore> _localState =
+        new(() => new(Path.Combine(App.AppDataDirectory, "state.db")));
+    public SqliteLocalStateStore LocalState => _localState.Value;
+    internal void CloseLocalState()
+    {
+        if (_localState.IsValueCreated) _localState.Value.Dispose();
+    }
     public ActivationWorkflow Activation { get; }
     public ServerClock Clock { get; private set; } = new();
     public DeviceRecord? Device { get; private set; }

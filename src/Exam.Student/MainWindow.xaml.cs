@@ -7,14 +7,11 @@ using Exam.Contracts.Submissions;
 namespace Exam.Student;
 
 /// <summary>
-/// 学生端主壳：承载页面区域与导航。所有页面切换经由 Navigation，
-/// 统一处理编号姓名显示、账号数据隔离、全屏和断线重连。
-/// 登录页与考试页均为无边框最大化置顶窗口，拦截离开界面的快捷键；
-/// 退出登录返回登录页，在登录页退出系统才释放防护并关闭程序。
+/// 原桌面上的登录窗口始终使用系统输入法。只有考试桌面上的窗口启用霸屏。
 /// </summary>
 public partial class MainWindow : Window
 {
-    private Navigation _navigation = null!;
+    private readonly bool _examDesktop;
     private KioskGuard? _kiosk;
     private bool _applicationExitRequested;
 
@@ -22,8 +19,22 @@ public partial class MainWindow : Window
     {
         InitializeComponent();
         PresenceStatus.DataContext = App.Services.Session;
+        var navigation = new Navigation(PageRegion);
+        _examDesktop = App.Services.Session.LoginResult is not null;
+        if (!_examDesktop)
+        {
+            Height = Math.Min(Height, SystemParameters.WorkArea.Height);
+            navigation.GoToLogin();
+            return;
+        }
+
+        WindowStyle = WindowStyle.None;
+        ResizeMode = ResizeMode.NoResize;
+        WindowState = WindowState.Maximized;
+        Topmost = true;
         Application.Current.Activated += OnApplicationActivated;
         Application.Current.Deactivated += OnApplicationDeactivated;
+        navigation.GoToExamSelection();
     }
 
     private void OnApplicationActivated(object? sender, EventArgs e) => App.Services.SetPresenceFocus(true);
@@ -32,30 +43,36 @@ public partial class MainWindow : Window
     protected override void OnSourceInitialized(EventArgs e)
     {
         base.OnSourceInitialized(e);
-        ApplyKioskState();
+        if (!_examDesktop) return;
+        _kiosk = KioskGuard.Enable(this);
+        if (!_kiosk.IsInstalled)
+            Dispatcher.InvokeAsync(() => MessageBox.Show(this,
+                $"本机考试防护未能开启，请联系监考人员。（错误代码 {_kiosk.InstallationError}）",
+                "考试防护未开启", MessageBoxButton.OK, MessageBoxImage.Warning),
+                System.Windows.Threading.DispatcherPriority.ContextIdle);
     }
 
-    /// <summary>登录和考试页面均保持霸屏，系统关闭仅由登录页明确退出触发。</summary>
+    /// <summary>登录窗口的关闭按钮和“退出系统”共用确认框。考试中禁止直接关窗。</summary>
     protected override void OnClosing(System.ComponentModel.CancelEventArgs e)
     {
         if (!_applicationExitRequested)
         {
             e.Cancel = true;
-            if (WindowState != WindowState.Maximized)
+            if (!_examDesktop && PageRegion.Content is LoginPage login)
+            {
+                // 等本次关窗事件结束后再弹窗，避免确认退出时重入 OnClosing。
+                Dispatcher.InvokeAsync(login.RequestExitAsync);
+            }
+            else
             {
                 WindowState = WindowState.Maximized;
+                Activate();
             }
-            Activate();
-        }
-        else
-        {
-            _kiosk?.Disable();
-            _kiosk = null;
         }
         base.OnClosing(e);
     }
 
-    /// <summary>只由已确认的退出系统路径调用，先释放本窗口限制再结束进程。</summary>
+    /// <summary>退出登录、退出系统或守护进程终止时释放窗口限制。</summary>
     public void PrepareForApplicationExit()
     {
         _applicationExitRequested = true;
@@ -73,55 +90,20 @@ public partial class MainWindow : Window
         base.OnClosed(e);
     }
 
-    /// <summary>启动流程：每次启动均进入连接与登录页。</summary>
-    public Task StartAsync()
-    {
-        _navigation = new Navigation(PageRegion);
-        _navigation.GoToLogin();
-        return Task.CompletedTask;
-    }
-
-    /// <summary>登录页和考试页共用同一霸屏防护，退出登录时继续保留。</summary>
-    private void ApplyKioskState()
-    {
-        if (_kiosk is null)
-        {
-            _kiosk = KioskGuard.Enable(this);
-            Topmost = true;
-            if (!_kiosk.IsInstalled)
-                MessageBox.Show(this, $"本机考试防护未能开启，请联系监考人员。（错误代码 {_kiosk.InstallationError}）",
-                    "考试防护未开启", MessageBoxButton.OK, MessageBoxImage.Warning);
-        }
-    }
-
     /// <summary>页面导航。所有页面切换经由本类，保证统一行为。</summary>
-    public sealed class Navigation
+    public sealed class Navigation(ContentControl region)
     {
-        private readonly ContentControl _region;
-
-        public Navigation(ContentControl region)
-        {
-            _region = region;
-        }
-
-        private void Set(UserControl page)
-        {
-            _region.Content = page;
-            if (Window.GetWindow(_region) is { } window)
-            {
-                window.WindowStyle = WindowStyle.None;
-                window.ResizeMode = ResizeMode.NoResize;
-                window.WindowState = WindowState.Maximized;
-                // 返回登录页继续保持霸屏。
-                if (window is MainWindow main)
-                {
-                    main.ApplyKioskState();
-                }
-            }
-        }
+        private void Set(UserControl page) => region.Content = page;
 
         public void GoToLogin()
         {
+            if (Window.GetWindow(region) is MainWindow { _examDesktop: true } window)
+            {
+                // 关闭考试进程。原桌面上的登录窗口会重新载入空白表单。
+                window.PrepareForApplicationExit();
+                window.Close();
+                return;
+            }
             App.Services.SetPresencePage("登录");
             Set(new LoginPage(this));
         }
