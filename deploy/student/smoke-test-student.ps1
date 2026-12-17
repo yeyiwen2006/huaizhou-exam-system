@@ -7,13 +7,11 @@ param(
 # Student client smoke test: launches the published Exam.Student.exe exactly the way
 # it will run on a fresh exam machine (a dedicated standard test account,
 # no .NET SDK/runtime installed on PATH). Each scenario verifies that the WPF
-# main window loads with an absent, valid or invalid deployment config. The
-# guardian's per-launch ready event is signalled by MainWindow.Loaded.
+# login window loads on the original desktop without starting an exam process.
 #
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File deploy\student\smoke-test-student.ps1 -DedicatedInteractiveTestAccount
-# The guardian switches the interactive desktop. Run only in a disposable test
-# Windows account: changing LOCALAPPDATA does not isolate Windows known folders.
+# Use a test Windows account: changing LOCALAPPDATA does not isolate Windows known folders.
 # Note: Windows Defender may delay the very first start of a freshly built exe; if a
 # scenario times out, simply run the script again before drawing conclusions.
 
@@ -49,7 +47,7 @@ $sqliteCandidates = @(
 ) | Where-Object { Test-Path $_ }
 Assert-True (@($sqliteCandidates).Count -gt 0) "native SQLite missing"
 Assert-True (Test-Path (Join-Path $PublishDir 'PresentationFramework.dll')) "self-contained runtime missing"
-Assert-True $DedicatedInteractiveTestAccount.IsPresent "use -DedicatedInteractiveTestAccount in a fresh Windows test account; this test switches desktops"
+Assert-True $DedicatedInteractiveTestAccount.IsPresent "use -DedicatedInteractiveTestAccount in a fresh Windows test account"
 Assert-True (-not (Test-Path -LiteralPath (Join-Path $PublishDir 'server.json'))) "use an unconfigured test publish directory; existing server.json must be preserved"
 
 # ---------------------------------------------------------------------------
@@ -58,7 +56,6 @@ Assert-True (-not (Test-Path -LiteralPath (Join-Path $PublishDir 'server.json'))
 function Invoke-Scenario([string]$name, [string[]]$configLines) {
     $configPath = Join-Path $PublishDir 'server.json'
     $configPlaced = $false
-    $child = $null
     $process = $null
     try {
         if ($configLines) {
@@ -70,7 +67,7 @@ function Invoke-Scenario([string]$name, [string[]]$configLines) {
             } finally { $config.Dispose() }
         }
 
-        $process = Start-Process -FilePath $exe -WorkingDirectory $PublishDir -WindowStyle Hidden -PassThru
+        $process = Start-Process -FilePath $exe -WorkingDirectory $PublishDir -PassThru
 
         $deadline = [DateTime]::UtcNow.AddSeconds($StartupTimeoutSeconds)
         $windowLoaded = $false
@@ -78,19 +75,7 @@ function Invoke-Scenario([string]$name, [string[]]$configLines) {
             Start-Sleep -Milliseconds 500
             if ($process.HasExited) { break }
             $process.Refresh()
-            $children = @(Get-CimInstance Win32_Process -Filter ("ParentProcessId=" + $process.Id))
-            foreach ($candidate in $children) {
-                if ($candidate.ExecutablePath -ne $exe) { continue }
-                $match = [regex]::Match($candidate.CommandLine, '--exam-desktop (HuaizhouExam-[a-f0-9]{32}) ' + $process.Id + ' ')
-                if (-not $match.Success) { continue }
-                $child = Get-Process -Id $candidate.ProcessId -ErrorAction SilentlyContinue
-                $ready = $null
-                if ($null -ne $child -and [System.Threading.EventWaitHandle]::TryOpenExisting(
-                        ('Local\' + $match.Groups[1].Value), [ref]$ready)) {
-                    try { $windowLoaded = $ready.WaitOne(0) } finally { $ready.Dispose() }
-                }
-                if ($windowLoaded) { break }
-            }
+            $windowLoaded = $process.MainWindowHandle -ne [IntPtr]::Zero -and $process.WaitForInputIdle(1000)
             if ($windowLoaded) { break }
         }
 
@@ -99,25 +84,27 @@ function Invoke-Scenario([string]$name, [string[]]$configLines) {
             return
         }
         if (-not $windowLoaded) {
-            $failures.Add("$name : main window did not report startup within $StartupTimeoutSeconds s")
+            $failures.Add("$name : login window did not open within $StartupTimeoutSeconds s")
+            return
+        }
+        $examChild = Get-CimInstance Win32_Process -Filter ("ParentProcessId=" + $process.Id) |
+            Where-Object { $_.ExecutablePath -eq $exe -and $_.CommandLine -like '*--exam-desktop *' }
+        if ($examChild) {
+            $failures.Add("$name : exam desktop started before login")
             return
         }
     } finally {
-        # End only the child positively identified under this launcher. Let its
-        # guardian restore the original desktop before it exits.
+        # The test never submits credentials. End only this test's login process.
         try {
-            if ($null -ne $child -and -not $child.HasExited) {
-                $child.Kill()
-                if (-not $child.WaitForExit(10000)) { throw "$name : test child did not exit" }
-            }
-            if ($null -ne $process -and -not $process.WaitForExit(30000)) {
-                throw "$name : guardian has not exited; subsequent scenarios were stopped"
+            if ($null -ne $process -and -not $process.HasExited) {
+                $process.Kill()
+                if (-not $process.WaitForExit(10000)) { throw "$name : test login process did not exit" }
             }
         } finally {
             if ($configPlaced -and (Test-Path -LiteralPath $configPath)) { Remove-Item -LiteralPath $configPath -Force }
         }
     }
-    Write-Host "PASS $name (main window loaded; test processes exited)"
+    Write-Host "PASS $name (login window loaded; no exam desktop before login)"
 }
 
 Invoke-Scenario 'no-config'   $null

@@ -1,6 +1,9 @@
-using System.Windows;
+using System.ComponentModel;
+using System.IO;
 using System.Net.Http;
+using System.Windows;
 using System.Windows.Controls;
+using Exam.Contracts.Participation;
 using Exam.Student.Core;
 
 namespace Exam.Student.Views;
@@ -33,6 +36,11 @@ public partial class LoginPage : UserControl
     }
 
     private async void OnExitSystem(object sender, RoutedEventArgs e)
+    {
+        await RequestExitAsync();
+    }
+
+    internal async Task RequestExitAsync()
     {
         if (_requesting || Window.GetWindow(this) is not { } window) return;
         _requesting = true;
@@ -84,15 +92,9 @@ public partial class LoginPage : UserControl
 
         try
         {
-            await App.Services.StopPresenceAsync();
-            App.Services.StopClock();
             var workflow = new StudentLoginWorkflow(App.Services.DeviceStore, App.Services.Api);
-            var (device, result) = await workflow.LoginAsync(address.AbsoluteUri, name, classText, admissionNo);
-            App.Services.ConfigureDevice(device);
-            App.Services.Session.OnLoggedIn(result);
-            App.Services.StartClock();
-            App.Services.StartPresence();
-            _navigation.GoToExamSelection();
+            var (_, result) = await workflow.LoginAsync(address.AbsoluteUri, name, classText, admissionNo);
+            await EnterExamDesktopAsync(result);
         }
         catch (StudentLoginException error)
         {
@@ -120,8 +122,32 @@ public partial class LoginPage : UserControl
         finally
         {
             Busy.IsBusy = false;
+            Busy.Message = "正在登录…";
             _requesting = false;
             OnInputChanged(null, EventArgs.Empty);
+        }
+    }
+
+    private async Task EnterExamDesktopAsync(StudentSessionResult session)
+    {
+        Busy.Message = "正在进入考试桌面…";
+        NameInput.Text = ClassInput.Text = AdmissionInput.Text = string.Empty;
+        try
+        {
+            var exitCode = await ExamDesktopSession.RunExamAsync(session);
+            if (Window.GetWindow(this) is { } window)
+            {
+                window.WindowState = WindowState.Normal;
+                window.Activate();
+            }
+            if (exitCode == 0) _navigation.GoToLogin();
+            else ErrorBanner.Show("考试界面异常关闭，请重新登录。已保存的作答记录仍保留。");
+        }
+        catch (Exception error) when (error is Win32Exception or IOException or TimeoutException
+            or UnauthorizedAccessException or InvalidOperationException or OperationCanceledException)
+        {
+            StudentCrashDiagnostics.TryWrite(App.AppDataDirectory, error);
+            ErrorBanner.Show("无法打开考试桌面，请重新登录。如仍无法进入，请联系监考人员。");
         }
     }
 

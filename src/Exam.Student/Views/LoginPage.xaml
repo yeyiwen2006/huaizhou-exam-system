@@ -20,11 +20,11 @@
 
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
             <Border Style="{StaticResource Card}"
-                    Width="460"
+                    MaxWidth="460"
                     Padding="0"
-                    HorizontalAlignment="Center"
+                    HorizontalAlignment="Stretch"
                     VerticalAlignment="Center"
-                    Margin="24">
+                    Margin="18,14">
                 <StackPanel>
                     <Border Style="{StaticResource BrandBand}">
                         <StackPanel>
