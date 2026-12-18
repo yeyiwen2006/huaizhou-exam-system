@@ -1,5 +1,7 @@
 # PostgreSQL 18 单节点与主备部署基线
 
+下列 PowerShell 命令供 Windows 节点使用。Linux 节点用 [systemd 部署流程](../server/linux.md)、`scripts/initialize-standby.sh` 和 `scripts/archive-wal.sh`。混合主备需要在初始化主库前确定兼容的字符集和区域设置。
+
 正式业务以活动节点本机可靠落盘为最低成功条件。只部署一台或备机失联时业务继续，另一台可用后补齐 WAL 和版本化资源并取得独立持久确认。数据库使用 synchronous_commit=local、空的 synchronous_standby_names，并保持 fsync=on、full_page_writes=on。仓库只保存通用模板，不保存实际地址、口令、证书、数据库或备份。
 
 ## 配置顺序

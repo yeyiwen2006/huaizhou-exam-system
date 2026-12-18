@@ -9,14 +9,14 @@
 | 项目 | Windows 服务器 | Linux 服务器 |
 | --- | --- | --- |
 | 考试业务 HTTPS | 支持 | 支持 |
-| 状态、状态检测、配置、日志 | 支持，GUI跟随考务登录 | 支持，认证需要 PostgreSQL 可达 |
+| 状态、状态检测、配置、日志 | 支持 | 支持 |
 | 业务服务启停，使用管理API或CLI | Windows 服务 | systemd 服务 |
 | 备份 | PostgreSQL Windows 工具 | PostgreSQL Linux 工具 |
-| 管理账号离线缓存 | Windows 本机加密缓存 | 不保存离线缓存 |
-| 隔离恢复、接管、重建、恢复保护 | 使用现有 Windows 部署流程 | 当前管理宿主不提供这些操作 |
+| 管理账号离线缓存 | Windows 本机加密缓存 | 可选，用管理证书保护本机密钥 |
+| 隔离恢复、接管、重建、恢复保护 | Windows 服务管理器 | systemd 和 polkit |
 | 考务端、学生端和考务 CLI | Windows | 在独立 Windows 电脑上运行 |
 
-Linux 基础业务同样支持本机持久确认和自动补齐复制；单节点时不要求另一台确认。正式数据库复制、节点身份和持久确认仍须按[PostgreSQL 部署基线](../postgresql/README.md)准备；其中现有 Windows 归档、恢复和主备维护脚本不能直接拿到 Linux 执行。当前没有真实 Linux 主机验收记录。
+两端都以本机持久确认为业务成功的最低条件，备机恢复后自动补齐复制。混合主备的节点角色可以互换。先按 [Linux 安装与混合主备](linux.md)核对 PostgreSQL 架构、版本、区域设置和两台机器各自的配置，再建副本。
 
 在装有项目指定 .NET SDK 的构建电脑上发布服务器程序。输出使用一个新目录。
 
@@ -35,7 +35,7 @@ Windows 从以下三个模板开始准备。
 - [管理配置](../../samples/service-management/appsettings.management.example.json)放在 `Exam.Management/appsettings.json`。
 - [服务配置](../../samples/service-management/service-configuration.example.json)放到两个宿主共同指定的 `Management:ServiceConfigurationPath`。
 
-Linux 对应使用本目录的 [业务配置](appsettings.business.linux.example.json)、[管理配置](appsettings.management.linux.example.json)和[服务配置](service-configuration.linux.example.json)。Linux 例子采用 `/srv/exam`，PostgreSQL 工具目录要按实际安装位置调整。
+Linux 使用本目录的[节点与数据库配置](appsettings.cluster.linux.example.json)、[业务配置](appsettings.business.linux.example.json)、[管理配置](appsettings.management.linux.example.json)和[服务配置](service-configuration.linux.example.json)。Linux 例子采用 `/srv/exam`，PostgreSQL 工具目录要按实际安装位置调整。
 
 这些文件只给出监听、服务和目录接线。还需在受保护的部署文件或服务环境中补齐数据库、节点确认、容量和学生主备连接配置。`appsettings.json` 不会自动合并别的示例文件，使用时要把所需节合并进去。
 
@@ -96,15 +96,15 @@ $serviceCredential = Get-Credential
 
 ## Linux 服务安装
 
-将 Linux 发布包放到服务器，创建专用非 root 账户并准备目录读写权限，安装 systemd 与 polkit。用以下形式注册服务，参数中的账户必须已存在。
+先按 [Linux 安装说明](linux.md)准备专用非 root 账户、目录、配置和证书，用管理程序生成并安装两个数据库 unit，再注册业务和管理服务。
 
 ```bash
-sudo bash deploy/server/install-systemd.sh /srv/exam/apps examservice huaizhou-business huaizhou-management
+sudo bash deploy/server/install-systemd.sh /srv/exam/apps examservice huaizhou-business huaizhou-management huaizhou-postgres huaizhou-recovery
 ```
 
-管理配置中的 `Management:BusinessServiceName` 填 `huaizhou-business.service`。脚本生成两个 unit，将管理服务设为开机启动，并为指定账户授予这一业务 unit 的启动和停止权限。业务服务不自动随系统启动。unit 允许非 root 进程绑定 HTTPS 443，工作目录设为各程序目录，配置按各自的 `appsettings.json` 加载。
+脚本只设管理服务开机启动。专用账户可启停指定的业务、主库和隔离恢复库服务。业务服务不随开机自动启动。管理配置中的 `Management:BusinessServiceName` 填 `huaizhou-business.service`。已有单机若只需管理业务启停，可省略最后两个数据库服务参数。
 
-Linux 管理认证直接核对数据库，业务停机期间应保持 PostgreSQL 和管理服务运行，运维人员使用 CLI 独立登录。GUI使用考务业务会话交换管理会话，退出或换账号时清除旧管理权限。隔离恢复和主备变更请求会得到明确的不支持提示，不会执行 Windows 命令。
+Linux 管理认证优先核对数据库。需要停库登录时，在停库前配置 `Management:OperatorCacheKeyDirectory`，用管理账号完成一次在线登录并验证缓存。
 
 ## 把管理连接交给考务端
 
@@ -126,7 +126,7 @@ pwsh -File deploy/management/Export-AdminConnection.ps1 -ManagementConfiguration
 4. 使用测试考试完成题目导入、学生机登录和答卷回收。目录填写目标服务器路径，确认备份实际生成于服务器。
 5. 分别检查错误账号、错误证书名称和未登录管理请求被拒绝，退出或换账号后不能沿用旧管理权限；再按[验收标准](../../docs/acceptance-criteria.md)执行现场考试及双机验收。
 
-本次代码检查不包含目标服务器安装、证书颁发、真实网络连通或 Linux 实机运行结果。部署后应记录使用的系统、节点地址、证书信任及上述操作的实际结果。
+部署后记录操作系统、节点地址、证书信任及上述操作的实际结果。
 
 
 自动备份和归档保留由管理服务内部执行，部署配置见 [自动维护说明](../../eng/maintenance/README.md)。启用前填写该节点独立的维护状态目录；默认不启用自动删除。

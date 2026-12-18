@@ -101,6 +101,7 @@ public sealed class FileManagementOperationStore : IManagementOperationStore
                     await Task.Delay(20, cancellationToken);
                 }
             }
+            if (OperatingSystem.IsLinux()) HighAvailability.FileConfirmationStore.FlushLinuxDirectory(_directory);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

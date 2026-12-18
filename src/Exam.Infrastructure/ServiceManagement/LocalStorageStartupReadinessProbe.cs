@@ -52,9 +52,8 @@ public sealed class LocalStorageStartupReadinessProbe(long minimumAvailableBytes
 
         try
         {
-            var root = Path.GetPathRoot(directory)
-                ?? throw new IOException("无法确定数据目录所在卷。");
-            var available = new DriveInfo(root).AvailableFreeSpace;
+            // Linux directories can be separate mounts beneath /.
+            var available = new DriveInfo(directory).AvailableFreeSpace;
             results.Add(available >= minimumAvailableBytes
                 ? new(SpaceCheck, true, "数据卷可用空间满足配置下限。", true)
                 : new(SpaceCheck, false, "数据卷可用空间低于配置下限。", true));

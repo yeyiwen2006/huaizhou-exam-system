@@ -15,7 +15,7 @@
 
 数据库迁移 `202610011300_A01_operator_accounts.sql` 新增 `exam.operator_accounts` 与 `exam.operator_sessions`。
 
-管理CLI的账号登录以数据库为准，在Windows上将已启用账号的口令哈希与管理员标记写入加密缓存 `Management:OperatorCachePath`，默认路径为 `Management:OperationDirectory\operators.cache`。数据库暂不可达时可使用已核验缓存进行CLI运维认证，缓存只在数据库可用时刷新。Linux不保存离线缓存，认证需要数据库可达。GUI的业务令牌交换直接核对业务会话，不能使用缓存代替这项认证。管理会话保存在管理进程内存中，退出、账号切换或进程重启后不能沿用旧权限。
+管理登录以数据库为准。已启用账号的口令哈希与管理员标记保存在加密缓存 `Management:OperatorCachePath`，默认为操作目录下的 `operators.cache`。Windows 使用 DPAPI。Linux 配置 `Management:OperatorCacheKeyDirectory` 后，用管理证书保护密钥。未配置时 Linux 登录需要数据库可达。数据库暂不可达时，独立管理登录可核对最近 24 小时内验证过的缓存。GUI 的业务令牌交换直接核对业务会话。管理会话保存在管理进程内存中，退出、账号切换或进程重启后不能沿用旧权限。
 
 ## 接口
 

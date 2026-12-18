@@ -13,15 +13,37 @@ public sealed class SystemdBusinessHost : IManagedBusinessHost
 
     public SystemdBusinessHost(string serviceName, IExternalProcessRunner? runner = null, TimeSpan? timeout = null)
     {
-        if (string.IsNullOrWhiteSpace(serviceName) || serviceName.Length > 100 ||
-            !char.IsAsciiLetterOrDigit(serviceName[0]) ||
-            serviceName.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '_' and not '-' and not '.'))
-            throw new ArgumentException("受控 systemd 服务名称无效。", nameof(serviceName));
-        _unit = serviceName.EndsWith(".service", StringComparison.Ordinal) ? serviceName : serviceName + ".service";
+        _unit = UnitName(serviceName);
         _runner = runner ?? new ExternalProcessRunner();
         _systemctl = File.Exists("/usr/bin/systemctl") ? "/usr/bin/systemctl" : "/bin/systemctl";
         _timeout = timeout ?? TimeSpan.FromSeconds(60);
         if (_timeout <= TimeSpan.Zero) throw new ArgumentOutOfRangeException(nameof(timeout));
+    }
+
+    internal static string UnitName(string serviceName)
+    {
+        if (string.IsNullOrWhiteSpace(serviceName) || serviceName.Length > 100 ||
+            !char.IsAsciiLetterOrDigit(serviceName[0]) ||
+            serviceName.Any(c => !char.IsAsciiLetterOrDigit(c) && c is not '_' and not '-' and not '.'))
+            throw new ArgumentException("受控 systemd 服务名称无效。", nameof(serviceName));
+        return serviceName.EndsWith(".service", StringComparison.Ordinal) ? serviceName : serviceName + ".service";
+    }
+
+    // Check both the manager's loaded unit and the root-installed file. A pending reload,
+    // alias or override must never redirect a database directory swap or isolated recovery.
+    internal void VerifyDatabaseUnit(string expected, bool recovery)
+    {
+        var path = "/etc/systemd/system/" + _unit;
+        var result = _runner.RunAsync(_systemctl,
+            ["show", "--property=LoadState,FragmentPath,DropInPaths,NeedDaemonReload,UnitFileState", _unit],
+            new Dictionary<string, string>(), TimeSpan.FromSeconds(5)).GetAwaiter().GetResult();
+        var properties = result.StandardOutput.Split('\n');
+        if (result.ExitCode != 0 || !properties.Contains("LoadState=loaded") ||
+            !properties.Contains("FragmentPath=" + path) || !properties.Contains("NeedDaemonReload=no") ||
+            properties.Any(p => p.StartsWith("DropInPaths=") && p != "DropInPaths=") ||
+            recovery && !properties.Contains("UnitFileState=static") ||
+            new FileInfo(path).LinkTarget is not null || File.ReadAllText(path) != expected)
+            throw new IOException("systemd 数据库服务与本机受控配置不一致，请核对服务文件并重新加载。");
     }
 
     public BusinessServiceStatus Status

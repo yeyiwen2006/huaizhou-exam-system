@@ -1,3 +1,4 @@
+using Exam.Application.ServiceManagement;
 using Exam.Contracts.ServiceManagement;
 using Exam.Contracts.Common;
 using System.Text.Json;
@@ -13,12 +14,10 @@ public interface IWindowsServiceDeployment
 /// <summary>Starts a pre-deployed isolated PostgreSQL service from an independently prepared working copy.</summary>
 public sealed class ControlledRecoveryDatabase
 {
-    private readonly string _serviceName;
     private readonly string _workingRoot;
     private readonly string _configurationPath;
-    private readonly string _expectedCommand;
-    private readonly IWindowsServiceDeployment _deployment;
-    private readonly WindowsServiceBusinessHost _host;
+    private readonly Action CheckDeployment;
+    private readonly IManagedBusinessHost _host;
     private readonly PostgresArchiveRecovery? _archiveRecovery;
 
     public ControlledRecoveryDatabase(string serviceName, string originalServiceName, string businessServiceName,
@@ -26,10 +25,10 @@ public sealed class ControlledRecoveryDatabase
         string originalConnection, string recoveryConnection, IWindowsServiceControl? control = null,
         IWindowsServiceDeployment? deployment = null, PostgresArchiveRecovery? archiveRecovery = null)
     {
-        foreach (var name in new[] { serviceName, originalServiceName, businessServiceName, managementServiceName })
-            _ = new WindowsServiceBusinessHost(name, control);
-        if (new[] { serviceName, originalServiceName, businessServiceName, managementServiceName }
-            .Distinct(StringComparer.OrdinalIgnoreCase).Count() != 4)
+        string[] names = [serviceName, originalServiceName, businessServiceName, managementServiceName];
+        if (OperatingSystem.IsLinux()) names = names.Select(SystemdBusinessHost.UnitName).ToArray();
+        else foreach (var name in names) _ = new WindowsServiceBusinessHost(name, control);
+        if (names.Distinct(StringComparer.OrdinalIgnoreCase).Count() != 4)
             throw new ArgumentException("管理、业务、原库与恢复库必须为四个独立固定服务。");
         var original = new NpgsqlConnectionStringBuilder(originalConnection);
         var recovery = new NpgsqlConnectionStringBuilder(recoveryConnection);
@@ -37,13 +36,26 @@ public sealed class ControlledRecoveryDatabase
         if (!Local(recovery.Host) || Local(original.Host) && original.Port == recovery.Port ||
             string.IsNullOrWhiteSpace(recovery.Database) || original.Database != recovery.Database)
             throw new ArgumentException("恢复数据库必须使用独立回环端口及原数据库名。");
-        _serviceName = serviceName;
         _workingRoot = Absolute(workingRoot);
         _configurationPath = Absolute(configurationPath);
         _archiveRecovery = archiveRecovery;
-        _expectedCommand = BuildServiceCommand(serviceName, postgresBinDirectory, workingRoot, configurationPath, recovery.Port, archiveRecovery?.Options);
-        _deployment = deployment ?? new ScmWindowsServiceControl();
-        _host = new(serviceName, control);
+        var expected = BuildServiceCommand(serviceName, postgresBinDirectory, workingRoot, configurationPath, recovery.Port, archiveRecovery?.Options);
+        if (OperatingSystem.IsLinux() && control is null && deployment is null)
+        {
+            var host = new SystemdBusinessHost(serviceName, timeout: TimeSpan.FromMinutes(2));
+            _host = host;
+            CheckDeployment = () => host.VerifyDatabaseUnit(expected, recovery: true);
+        }
+        else
+        {
+            deployment ??= new ScmWindowsServiceControl();
+            _host = new WindowsServiceBusinessHost(serviceName, control);
+            CheckDeployment = () =>
+            {
+                if (deployment.GetBinaryPath(serviceName) != expected)
+                    throw new IOException("SCM 中的恢复服务启动命令与独立受控部署不一致。");
+            };
+        }
     }
 
     public static string BuildServiceCommand(string serviceName, string postgresBinDirectory, string workingRoot,
@@ -52,11 +64,27 @@ public sealed class ControlledRecoveryDatabase
     public static string BuildServiceCommand(string serviceName, string postgresBinDirectory, string workingRoot,
         string configurationPath, int port, PostgresArchiveRecoveryOptions? archiveRecovery)
     {
-        _ = new WindowsServiceBusinessHost(serviceName);
         if (port is < 1 or > 65535) throw new ArgumentException("恢复端口无效。");
-        var binary = Path.Combine(Absolute(postgresBinDirectory), "pg_ctl.exe");
         var database = Path.Combine(Absolute(workingRoot), "slot", "database");
         var config = Absolute(configurationPath);
+        if (OperatingSystem.IsLinux())
+        {
+            _ = SystemdBusinessHost.UnitName(serviceName);
+            archiveRecovery?.Validate();
+            string[] settings = [
+                "config_file=" + config, "data_directory=" + database, "listen_addresses=127.0.0.1", $"port={port}",
+                "unix_socket_directories=", "archive_mode=off", "shared_preload_libraries=", "session_preload_libraries=",
+                "local_preload_libraries=", "restore_command=exit 1", "archive_cleanup_command=", "recovery_end_command=",
+                "primary_conninfo=", "primary_slot_name=", "recovery_target=", "recovery_target_name=",
+                "recovery_target_time=", "recovery_target_xid=", "recovery_target_lsn=" + archiveRecovery?.TargetLsn,
+                "recovery_target_timeline=" + (archiveRecovery?.Timeline.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? "current"),
+                "recovery_target_inclusive=on", "recovery_target_action=promote"
+            ];
+            return SystemdPostgresUnit.Render(Absolute(postgresBinDirectory), database,
+                settings.SelectMany(setting => new[] { "-c", setting }), recovery: true);
+        }
+        _ = new WindowsServiceBusinessHost(serviceName);
+        var binary = Path.Combine(Absolute(postgresBinDirectory), "pg_ctl.exe");
         var options = $"-c config_file=\"{config.Replace('\\', '/')}\" -c data_directory=\"{database.Replace('\\', '/')}\" " +
             $"-c listen_addresses=127.0.0.1 -c port={port} -c archive_mode=off " +
             "-c shared_preload_libraries=\"\" -c session_preload_libraries=\"\" -c local_preload_libraries=\"\"";
@@ -231,10 +259,5 @@ public sealed class ControlledRecoveryDatabase
             if (_archiveRecovery is null && File.Exists(archiveMarker))
                 throw new IOException("原请求已绑定归档恢复，不能通过移除部署配置改变恢复方式。");
         }
-    }
-    private void CheckDeployment()
-    {
-        if (_deployment.GetBinaryPath(_serviceName) != _expectedCommand)
-            throw new IOException("SCM 中的恢复服务启动命令与独立受控部署不一致。");
     }
 }

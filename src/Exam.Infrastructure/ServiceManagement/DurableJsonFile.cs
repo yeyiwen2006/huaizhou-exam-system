@@ -25,7 +25,11 @@ internal static class DurableJsonFile
                 if (!MoveFileEx(PathBoundary.Win32Path(temporary), PathBoundary.Win32Path(path), overwrite ? 1 | 8 : 8))
                     throw new IOException("持久阶段记录替换失败。", Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error()));
             }
-            else File.Move(temporary, path, overwrite);
+            else
+            {
+                File.Move(temporary, path, overwrite);
+                if (OperatingSystem.IsLinux()) HighAvailability.FileConfirmationStore.FlushLinuxDirectory(directory);
+            }
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

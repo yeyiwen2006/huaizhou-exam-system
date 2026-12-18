@@ -1,6 +1,7 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([string]$OutputDirectory)
+param([string]$OutputDirectory,
+    [ValidateSet('linux-x64', 'linux-arm64')][string]$LinuxRuntime = 'linux-x64')
 
 $ErrorActionPreference = 'Stop'
 [Console]::OutputEncoding = [Text.UTF8Encoding]::new($false)
@@ -44,9 +45,12 @@ $referenceFiles = @(
     'docs/operations/capacity-observability.md', 'docs/operations/postgresql-maintenance.md',
     'docs/operations/ha-audit-repair-20261018.md',
     'deploy/server/README.md', 'deploy/server/Install-WindowsServices.ps1', 'deploy/server/Publish-Server.ps1',
+    'deploy/server/appsettings.cluster.linux.example.json',
     'deploy/server/appsettings.business.linux.example.json',
     'deploy/server/appsettings.management.linux.example.json',
     'deploy/server/service-configuration.linux.example.json', 'deploy/server/install-systemd.sh',
+    'deploy/server/linux.md', 'deploy/postgresql/scripts/archive-wal.sh',
+    'deploy/postgresql/scripts/initialize-standby.sh',
     'deploy/management/Export-AdminConnection.ps1', 'deploy/server-capacity.example.json',
     'deploy/student-failover.example.json', 'deploy/student/README.md',
     'deploy/student/server.example.json', 'deploy/student/server.public.example.json',
@@ -78,8 +82,7 @@ foreach ($relative in $referenceFiles) {
 Copy-ReleaseFile 'deploy/server/部署说明.md' 'server' '部署说明.md'
 Copy-ReleaseFile 'deploy/admin/README.md' 'admin' '部署说明.md'
 Copy-ReleaseFile 'deploy/admin/Diagnose.cmd' 'admin' '检查两台服务器.cmd'
-$cliGuide = "# 考务 CLI`r`n`r`n运行本目录中的 ``Exam.Cli.exe help`` 查看命令。连接、登录、业务操作与部署排障步骤见[完整使用说明](../docs/cli-usage.md)。`r`n"
-[IO.File]::WriteAllText((Join-Path $destination 'admin/cli/使用说明.md'), $cliGuide, [Text.UTF8Encoding]::new($false))
+Copy-ReleaseFile 'deploy/admin/cli.md' 'admin' 'cli/使用说明.md'
 Copy-ReleaseFile 'deploy/student/README.md' 'student' '部署说明.md'
 Copy-ReleaseFile 'deploy/student/server.example.json' 'student' 'server.example.json'
 Copy-ReleaseFile 'deploy/student/server.public.example.json' 'student' 'server.public.example.json'
@@ -93,6 +96,8 @@ foreach ($client in @('admin', 'student')) {
 Copy-Item -LiteralPath (Join-Path $repository '部署指南.md') -Destination (Join-Path $destination '部署指南.md')
 Copy-Item -LiteralPath (Join-Path $repository '故障排查.md') -Destination (Join-Path $destination '故障排查.md')
 Copy-ReleaseFile 'docs/operations/single-server.md' '.'
+Copy-ReleaseFile 'deploy/server/linux.md' '.'
+Copy-ReleaseFile 'deploy/server/linux.md' 'student'
 foreach ($package in @('server', 'admin', 'student')) {
     Copy-ReleaseFile '部署指南.md' $package
     Copy-ReleaseFile '故障排查.md' $package
@@ -100,5 +105,8 @@ foreach ($package in @('server', 'admin', 'student')) {
     $zip = Join-Path $destination ("Exam.$package-win-x64.zip")
     [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $destination $package), $zip)
 }
+$linux = Join-Path $destination "server-$LinuxRuntime"
+& (Join-Path $PSScriptRoot 'server/Publish-Server.ps1') -OutputDirectory $linux -Runtime $LinuxRuntime
+[IO.Compression.ZipFile]::CreateFromDirectory($linux, (Join-Path $destination "Exam.server-$LinuxRuntime.zip"))
 Write-Host "部署包已生成，目录为 $destination"
-Write-Host 'server 放到服务器，admin 放到考务电脑，student 放到学生电脑。各目录中的“部署说明.md”列出了配置和启动入口。'
+Write-Host "Windows 服务器用 server，Linux 服务器用 server-$LinuxRuntime。admin 和 student 分别放到 Windows 考务电脑和学生电脑。"

@@ -54,7 +54,7 @@ pwsh -File deploy/management/Export-AdminConnection.ps1 -ManagementConfiguration
 
 在服务器上显式设置 `Management:BindAddress` 为可接收远程连接的网卡 IP，或 `0.0.0.0`，并为管理端口配置防火墙访问范围。未设置时仍只监听本机。管理页面中的数据目录、备份目录和工具目录均属于目标服务器，例如 Windows 的 `D:\Exam\data` 或 Linux 的 `/srv/exam/data`。正式部署流程见[服务器部署](../deploy/server/README.md)。
 
-正式管理 API 和 CLI 保留独立账号登录、业务启停、原请求重放及恢复续行。Windows 管理服务保留经数据库核对的账号加密缓存，数据库暂不可用时可用于独立管理登录。Linux 不保存离线缓存，管理认证需要数据库可达。Linux 支持状态、状态检测、配置、启停、日志和备份，隔离恢复及主备变更继续使用 Windows 部署。正常 GUI 复用考务会话；业务不可用时提供独立管理登录以完成接管。独立登录仍由管理服务验证原账号和权限。
+Windows 和 Linux 均支持独立管理登录、业务启停、原请求重放、隔离恢复、接管、重建与恢复保护。正常 GUI 复用考务会话，业务不可用时可独立登录管理服务。数据库暂不可用时，Windows 使用本机加密缓存，Linux 可用管理证书和专用密钥目录启用离线认证。Linux 服务权限和混合主备的配置见 [Linux 部署说明](../deploy/server/linux.md)。
 
 ## 持久请求与警示
 

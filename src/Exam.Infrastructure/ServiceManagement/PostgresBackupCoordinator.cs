@@ -788,7 +788,9 @@ public sealed class PostgresBackupCoordinator(
         var fullSource = Path.GetFullPath(source);
         var directories = new List<string>();
         var files = EnumerateFilesWithoutLinks(fullSource, directories);
-        Directory.CreateDirectory(destination);
+        if (OperatingSystem.IsLinux())
+            Directory.CreateDirectory(destination, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        else Directory.CreateDirectory(destination);
         // pg_verifybackup authenticates files, but PostgreSQL also requires empty runtime directories at startup.
         foreach (var directory in directories)
         {

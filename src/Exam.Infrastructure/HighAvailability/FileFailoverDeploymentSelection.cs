@@ -56,6 +56,7 @@ public sealed class FileFailoverDeploymentSelection(string path)
                 4096, FileOptions.WriteThrough))
             { await JsonSerializer.SerializeAsync(output, value, JsonDefaults.Create(), token); await output.FlushAsync(token); output.Flush(true); }
             token.ThrowIfCancellationRequested(); FullPath(); File.Move(temporary, full, true);
+            if (OperatingSystem.IsLinux()) FileConfirmationStore.FlushLinuxDirectory(directory);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

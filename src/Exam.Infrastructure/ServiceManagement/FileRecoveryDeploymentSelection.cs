@@ -100,6 +100,7 @@ public sealed class FileRecoveryDeploymentSelection
             token.ThrowIfCancellationRequested();
             Check();
             File.Move(temporary, _path, true);
+            if (OperatingSystem.IsLinux()) HighAvailability.FileConfirmationStore.FlushLinuxDirectory(_directory);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }

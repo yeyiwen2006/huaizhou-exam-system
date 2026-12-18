@@ -16,14 +16,17 @@ public static class PostgresWalArchiving
             foreach (var replaced in new[] { options.PostgresDataDirectory, options.RebuildRoot, options.Nodes[options.LocalNodeId].ResourcesDirectory })
                 RequireDisjoint(path, DirectoryPath(replaced, requireExists: false));
         RequireDisjoint(archive, scripts);
-        foreach (var name in new[] { "Invoke-WalArchiveCommand.ps1", "Invoke-WalArchive.ps1", "Postgresql.Operations.psm1" })
+        string[] tools = OperatingSystem.IsLinux() ? ["archive-wal.sh"] :
+            ["Invoke-WalArchiveCommand.ps1", "Invoke-WalArchive.ps1", "Postgresql.Operations.psm1"];
+        foreach (var name in tools)
         {
             var file = Path.Combine(scripts, name);
             PathBoundary.RejectExistingReparsePoints(Path.GetPathRoot(file)!, file);
             if (!File.Exists(file)) throw new IOException("缺少受保护的 WAL 归档工具，禁止生成服务启动命令。");
         }
-        var shell = OperatingSystem.IsWindows()
-            ? Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe") : "/usr/bin/pwsh";
+        if (OperatingSystem.IsLinux())
+            return $"/bin/bash '{scripts}/archive-wal.sh' '%p' '%f' '{archive}'";
+        var shell = Path.Combine(Environment.SystemDirectory, "WindowsPowerShell", "v1.0", "powershell.exe");
         // No execution-policy override, no inherited command or PATH lookup on Windows.
         return $"\"{shell.Replace('\\', '/')}\" -NoProfile -NonInteractive -File \"{scripts.Replace('\\', '/')}/Invoke-WalArchiveCommand.ps1\" \"%p\" \"%f\" \"{archive.Replace('\\', '/')}\"";
     }

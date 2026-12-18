@@ -8,6 +8,7 @@ using Exam.Domain.Common;
 using Exam.Infrastructure.ServiceManagement;
 using Exam.Infrastructure.HighAvailability;
 using Exam.Infrastructure.Security;
+using Microsoft.AspNetCore.DataProtection;
 
 namespace Exam.Management;
 
@@ -15,11 +16,20 @@ public static class ManagementEntryPoint
 {
     public static async Task Main(string[] args)
     {
-        if (args is ["--print-postgres-service-command"])
+        if (args is ["--print-postgres-service-command"] or ["--print-recovery-service-command"])
         {
             var deployment = WebApplication.CreateBuilder(new WebApplicationOptions { ContentRootPath = AppContext.BaseDirectory });
-            Console.WriteLine(PostgresHighAvailabilityManagementPlatform.BuildPostgresServiceCommand(
-                ReadHighAvailabilityOptions(deployment.Configuration)));
+            var settings = deployment.Configuration;
+            string Required(string key) => settings[key] is { Length: > 0 } value ? value :
+                throw new InvalidOperationException($"缺少受保护部署配置项 {key}。");
+            var command = args[0] == "--print-postgres-service-command"
+                ? PostgresHighAvailabilityManagementPlatform.BuildPostgresServiceCommand(ReadHighAvailabilityOptions(settings))
+                : ControlledRecoveryDatabase.BuildServiceCommand(Required("Recovery:PostgresServiceName"),
+                    Required("Backup:PostgresBinDirectory"), Required("Recovery:WorkingRoot"),
+                    Required("Recovery:PostgresConfigurationPath"), new Npgsql.NpgsqlConnectionStringBuilder(Required("ConnectionStrings:ExamRecovery")).Port,
+                    PostgresArchiveRecoveryOptions.ReadConfigured(key => settings[key]));
+            if (OperatingSystem.IsLinux()) Console.Write(command);
+            else Console.WriteLine(command);
             return;
         }
         var builder = CreateHostBuilder(args);
@@ -37,6 +47,18 @@ public static class ManagementEntryPoint
             options.Limits.MaxRequestBodySize = 65536;
             options.Listen(bindAddress, port, endpoint => endpoint.UseHttps(certificate));
         });
+        if (OperatingSystem.IsLinux() && configuration["Management:OperatorCacheKeyDirectory"] is { Length: > 0 } keyDirectory)
+        {
+            using var rsa = certificate.GetRSAPrivateKey();
+            if (rsa is null) throw new InvalidOperationException("启用 Linux 离线登录缓存需要含 RSA 私钥的管理证书。");
+            if (!Path.IsPathFullyQualified(keyDirectory) || !Directory.Exists(keyDirectory) ||
+                new DirectoryInfo(keyDirectory).LinkTarget is not null ||
+                (File.GetUnixFileMode(keyDirectory) & (UnixFileMode)0x3f) != 0)
+                throw new InvalidOperationException("离线缓存密钥目录须由服务账户独占，请预建绝对目录并设置权限 0700。");
+            builder.Services.AddDataProtection().SetApplicationName("Huaizhou.Exam.Management")
+                .PersistKeysToFileSystem(new DirectoryInfo(keyDirectory))
+                .ProtectKeysWithCertificate(certificate).UnprotectKeysWithAnyCertificate(certificate);
+        }
         AddManagementRuntime(builder);
         await using var app = builder.Build();
         app.MapManagementApi();
@@ -87,12 +109,19 @@ public static class ManagementEntryPoint
             () => provider.GetRequiredService<DurableFailoverCoordinator>()));
         // 考务账号登录：以数据库为准，数据库不可用时按本机加密缓存核对。
         builder.Services.AddSingleton(_ => new PeerBusinessSessionAuthenticator(SelectedConfiguration, serverId, nodeId, CurrentEpoch));
-        builder.Services.AddSingleton(provider => new ManagementOperatorSessions(
-            () => FileRecoveryDeploymentSelection.ResolveConnection(SelectedConfiguration, serverId, nodeId, CurrentEpoch()),
-            configuration["Management:OperatorCachePath"] ?? Path.Combine(Required("Management:OperationDirectory"), "operators.cache"),
-            authenticatePeerBusinessSession: provider.GetRequiredService<PeerBusinessSessionAuthenticator>().AuthenticateAsync,
-            localBusinessSessionAllowed: provider.GetRequiredService<PeerBusinessSessionAuthenticator>().LocalBusinessSessionAllowed,
-            authenticatePeerManagementSession: provider.GetRequiredService<PeerBusinessSessionAuthenticator>().AuthenticateManagementAsync));
+        builder.Services.AddSingleton(provider =>
+        {
+            var protector = OperatingSystem.IsLinux() && configuration["Management:OperatorCacheKeyDirectory"] is { Length: > 0 }
+                ? provider.GetRequiredService<IDataProtectionProvider>().CreateProtector("OperatorCache.v1", serverId, nodeId)
+                : null;
+            return new ManagementOperatorSessions(
+                () => FileRecoveryDeploymentSelection.ResolveConnection(SelectedConfiguration, serverId, nodeId, CurrentEpoch()),
+                configuration["Management:OperatorCachePath"] ?? Path.Combine(Required("Management:OperationDirectory"), "operators.cache"),
+                authenticatePeerBusinessSession: provider.GetRequiredService<PeerBusinessSessionAuthenticator>().AuthenticateAsync,
+                localBusinessSessionAllowed: provider.GetRequiredService<PeerBusinessSessionAuthenticator>().LocalBusinessSessionAllowed,
+                authenticatePeerManagementSession: provider.GetRequiredService<PeerBusinessSessionAuthenticator>().AuthenticateManagementAsync,
+                cacheProtection: protector is null ? null : (protector.Protect, protector.Unprotect));
+        });
         builder.Services.AddSingleton(_ => new ManagementBusinessSessionIssuer(SelectedConfiguration, serverId, nodeId, CurrentEpoch));
         builder.Services.AddHostedService<ManagementAccountChangeWorker>();
         builder.Services.AddHostedService(_ => new AutomaticBackupWorker(configuration, SelectedConfiguration));
@@ -259,7 +288,7 @@ public static class ManagementEntryPoint
                 readAudit: (limit, token) => new FileManagementOperationStore(Required("Management:OperationDirectory"))
                     .ReadAuditAsync(limit, token),
                 readRuntimeLogs: RuntimeLogs, failover: failover,
-                supportsAdvancedOperations: OperatingSystem.IsWindows(), checkReadinessOnStatus: true,
+                supportsAdvancedOperations: OperatingSystem.IsWindows() || OperatingSystem.IsLinux(), checkReadinessOnStatus: true,
                 readBackupInfo: (directory, token) => new PostgresBackupCoordinator(new PostgresBackupOptions(
                     "", "", Required("Backup:AllowedBackupRoot"), "", "", "", TimeSpan.FromSeconds(5)),
                     new ExternalProcessRunner()).ReadBackupInfoAsync(directory, token))

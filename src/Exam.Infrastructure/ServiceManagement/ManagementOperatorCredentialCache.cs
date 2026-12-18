@@ -15,7 +15,7 @@ public sealed partial class ManagementOperatorSessions
 
     private async Task<CachedOperatorCredential?> ReadCacheAsync(string key, CancellationToken token)
     {
-        if (!OperatingSystem.IsWindows()) return null;
+        if (!CanCache) return null;
         await _cacheGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
@@ -60,7 +60,7 @@ public sealed partial class ManagementOperatorSessions
 
     private async Task WriteExchangedCredentialAsync(CachedOperatorCredential credential, DateTimeOffset verifiedAt, CancellationToken token)
     {
-        if (!OperatingSystem.IsWindows()) return;
+        if (!CanCache) return;
         var key = OperatorRules.Key(credential.Username);
         await _cacheGate.WaitAsync(token).ConfigureAwait(false);
         try
@@ -74,7 +74,7 @@ public sealed partial class ManagementOperatorSessions
 
     private async Task WriteCacheAsync(IReadOnlyList<CachedOperatorCredential> credentials, DateTimeOffset observedAt, CancellationToken token)
     {
-        if (!OperatingSystem.IsWindows()) return;
+        if (!CanCache) return;
         await _cacheGate.WaitAsync(token).ConfigureAwait(false);
         try
         {
@@ -85,14 +85,14 @@ public sealed partial class ManagementOperatorSessions
         finally { _cacheGate.Release(); }
     }
 
-    private static async Task<T?> ReadProtectedCacheAsync<T>(string path, CancellationToken token)
+    private async Task<T?> ReadProtectedCacheAsync<T>(string path, CancellationToken token)
     {
         var plaintext = Unprotect(await File.ReadAllBytesAsync(path, token).ConfigureAwait(false));
         try { return JsonSerializer.Deserialize<T>(plaintext); }
         finally { Array.Clear(plaintext); }
     }
 
-    private static async Task WriteProtectedCacheAsync<T>(string path, T value, CancellationToken token)
+    private async Task WriteProtectedCacheAsync<T>(string path, T value, CancellationToken token)
     {
         var directory = Path.GetDirectoryName(Path.GetFullPath(path))!;
         Directory.CreateDirectory(directory);
