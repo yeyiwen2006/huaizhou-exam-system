@@ -79,7 +79,7 @@ public sealed class ManagementRuntime(
     {
         if (!SupportsAdvancedOperations)
             throw new DomainRuleException("PLATFORM_NOT_SUPPORTED",
-                unsupportedOperationsMessage ?? "Linux 当前支持业务服务启停、配置、状态、日志和备份；主备切换及隔离恢复需要 Windows 管理宿主。");
+                unsupportedOperationsMessage ?? "当前管理宿主未启用主备管理和隔离恢复。");
     }
     public async Task<IReadOnlyList<ManagementAuditEntry>> ReadAuditAsync(int limit, CancellationToken token)
     {

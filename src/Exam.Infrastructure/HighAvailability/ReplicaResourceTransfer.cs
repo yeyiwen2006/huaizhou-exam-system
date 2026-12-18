@@ -176,7 +176,7 @@ public static class ReplicaResourceTransfer
                 using var zip = new ZipArchive(output, ZipArchiveMode.Read, leaveOpen: true);
                 if (zip.Entries.Count > MaximumEntries) throw new IOException("资源清单超限。");
                 var required = zip.Entries.Sum(entry => checked(entry.Length));
-                if (required > MaximumBytes || new DriveInfo(Path.GetPathRoot(full)!).AvailableFreeSpace < required + 16L * 1024 * 1024)
+                if (required > MaximumBytes || new DriveInfo(staged).AvailableFreeSpace < required + 16L * 1024 * 1024)
                     throw new IOException("资源接收暂存空间不足或快照超限。");
                 var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 long expanded = 0;

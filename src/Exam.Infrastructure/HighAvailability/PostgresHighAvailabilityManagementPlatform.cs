@@ -80,11 +80,16 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform : IHighAv
         _healthProbe = new(options.Nodes.ToDictionary(pair => pair.Key,
             pair => new PostgresNodeConnection(pair.Key, pair.Value.ConnectionString)), _time);
         _processes = processes ?? new ExternalProcessRunner();
-        _business = business ?? new WindowsServiceBusinessHost(options.BusinessServiceName);
-        _postgres = postgres ?? new WindowsServiceBusinessHost(options.PostgresServiceName, timeout: TimeSpan.FromMinutes(2));
+        _business = business ?? (OperatingSystem.IsLinux() ? new SystemdBusinessHost(options.BusinessServiceName)
+            : new WindowsServiceBusinessHost(options.BusinessServiceName));
+        _postgres = postgres ?? (OperatingSystem.IsLinux() ? new SystemdBusinessHost(options.PostgresServiceName, timeout: TimeSpan.FromMinutes(2))
+            : new WindowsServiceBusinessHost(options.PostgresServiceName, timeout: TimeSpan.FromMinutes(2)));
         _verifyDeployment = verifyDeployment ?? (() =>
         {
-            if (new ScmWindowsServiceControl().GetBinaryPath(options.PostgresServiceName, allowAutomatic: true) != BuildPostgresServiceCommand(options))
+            var expected = BuildPostgresServiceCommand(options);
+            if (OperatingSystem.IsLinux())
+                new SystemdBusinessHost(options.PostgresServiceName).VerifyDatabaseUnit(expected, recovery: false);
+            else if (new ScmWindowsServiceControl().GetBinaryPath(options.PostgresServiceName, allowAutomatic: true) != expected)
                 throw new IOException("SCM 数据库服务的实际启动命令与受控数据目录不一致，禁止重建。");
         });
         localCertificate ??= new ServerCertificateSource(Local.CertificateThumbprint);
@@ -435,12 +440,19 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform : IHighAv
         {
             if (reference.Value.Recovery || !before.Nodes.TryGetValue(request.TargetNodeId, out var standby) ||
                 !standby.Reachable || !standby.DatabaseInRecovery || !standby.KeyMaterialReady || !standby.CertificateReady)
-                throw new IOException("重建备库尚未追平或材料未核实。");
+                throw new DomainRuleException(ErrorCodes.ReplicaUnavailable, "备库或题包材料尚未就绪，未更改保护状态。请等两台节点状态更新后重试。", true);
             var standbyIdentity = await ReadAsync(_options.Nodes[request.TargetNodeId], token);
             if (standbyIdentity is null || !standbyIdentity.Value.Recovery || standbyIdentity.Value.System != reference.Value.System ||
-                standbyIdentity.Value.Database != reference.Value.Database || !SameState(standbyIdentity.Value.State, before) ||
-                (await ReadHeadAsync(Other, before.ServerEpoch, token))?.Record.ResourcesDigest != (resourcesDigest = _localResourceDigest.Read()))
-                throw new IOException("重建备库集群、状态或资源与当前主库不一致。");
+                standbyIdentity.Value.Database != reference.Value.Database || !SameState(standbyIdentity.Value.State, before))
+                throw new DomainRuleException(ErrorCodes.ReplicaUnavailable, "备库集群或状态与当前主库不一致，未更改保护状态。请检查复制进度和节点配置。", true);
+            ConfirmationHead? head;
+            try { head = await ReadHeadAsync(Other, before.ServerEpoch, token); }
+            catch (Exception error) when (!token.IsCancellationRequested &&
+                error is IOException or HttpRequestException or OperationCanceledException)
+            { throw new DomainRuleException(ErrorCodes.ReplicaUnavailable, "无法读取备机确认记录，未更改保护状态。请检查备机业务服务和节点连接后重试。", true); }
+            resourcesDigest = _localResourceDigest.Read();
+            if (head?.Record.ResourcesDigest != resourcesDigest)
+                throw new DomainRuleException(ErrorCodes.ReplicaUnavailable, "备机尚未确认当前资源，未更改保护状态。请等待资源同步完成后重试。", true);
         }
         else if (operation.Kind == ManagementOperationKind.Emergency && (reference.Value.Recovery || !SameState(reference.Value.State, before)))
             throw new IOException("本机不是当前活动主库。");
@@ -775,11 +787,22 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform : IHighAv
                     .Any(adapter => adapter.GetIPProperties().UnicastAddresses.Any(unicast => unicast.Address.Equals(address))));
         if (!localHost || settings.Port is < 1 or > 65535)
             throw new IOException("受控数据库服务必须与固定本机数据库端口一致。");
-        _ = new WindowsServiceBusinessHost(options.PostgresServiceName);
+        if (OperatingSystem.IsLinux())
+        {
+            if (SystemdBusinessHost.UnitName(options.PostgresServiceName) == SystemdBusinessHost.UnitName(options.BusinessServiceName))
+                throw new IOException("数据库和业务服务不能使用同一 systemd 单元。");
+        }
+        else _ = new WindowsServiceBusinessHost(options.PostgresServiceName);
         var config = Path.GetFullPath(options.PostgresConfigurationPath); var data = Path.GetFullPath(options.PostgresDataDirectory);
         var relative = Path.GetRelativePath(data, config);
         if (!relative.StartsWith(".." + Path.DirectorySeparatorChar, StringComparison.Ordinal) && !Path.IsPathFullyQualified(relative))
             throw new IOException("受控配置必须位于被替换数据库目录之外。");
+        if (OperatingSystem.IsLinux())
+        {
+            if (string.IsNullOrWhiteSpace(options.PostgresHbaPath) || PathBoundary.ContainsOrEquals(data, options.PostgresHbaPath))
+                throw new IOException("Linux 数据库服务必须使用数据目录外的本机 pg_hba.conf。");
+            return SystemdPostgresUnit.Render(options.PostgresBinDirectory, data, BuildPostgresRuntimeArguments(options), recovery: false);
+        }
         var arguments = string.Join(' ', BuildPostgresRuntimeArguments(options).Select(PostgresWalArchiving.QuoteArgument));
         return $"{PostgresWalArchiving.QuoteArgument(Path.Combine(Path.GetFullPath(options.PostgresBinDirectory), "pg_ctl.exe"))} runservice -N {PostgresWalArchiving.QuoteArgument(options.PostgresServiceName)} " +
             $"-D {PostgresWalArchiving.QuoteArgument(data)} -w -t 60 -o {PostgresWalArchiving.QuoteArgument(arguments)}";

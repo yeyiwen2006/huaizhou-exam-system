@@ -144,6 +144,11 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform
         }
         else if (DirectoryIdentity(quarantine) != oldIdentity) throw new IOException("原部署隔离证据不完整。");
         ReplicaResourceTransfer.MoveDirectory(staged, target);
+        if (OperatingSystem.IsLinux())
+        {
+            FileConfirmationStore.FlushLinuxDirectory(Path.GetDirectoryName(target)!);
+            FileConfirmationStore.FlushLinuxDirectory(Path.GetDirectoryName(staged)!);
+        }
     }
 
     private static bool DirectoryInstalled(string staged, string target, string? oldIdentity, string newIdentity, string hash) =>

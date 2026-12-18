@@ -11,7 +11,7 @@ namespace Exam.Infrastructure.ServiceManagement;
 /// <summary>
 /// 服务管理程序的考务账号登录。数据库可用时以数据库中的考务账号为准，并刷新本机缓存；
 /// 业务服务或数据库停止时，按本机缓存核对（只缓存已启用账号的口令哈希与管理员标记，
-/// 以 Windows 本机加密保存）。Linux 仅使用数据库认证，不写入离线口令缓存。
+/// Windows 用 DPAPI，Linux 在部署专用密钥目录后用管理证书保护缓存）。
 /// 会话只在本进程内存中，退出登录或程序重启后失效。
 /// </summary>
 public sealed partial class ManagementOperatorSessions(
@@ -24,7 +24,8 @@ public sealed partial class ManagementOperatorSessions(
     Func<bool>? localBusinessSessionAllowed = null,
     TimeProvider? time = null,
     Func<string, string, CancellationToken, Task<AuthenticatedOperator?>>? authenticatePeerManagementSession = null,
-    Func<string, CancellationToken, Task<CachedOperatorCredential?>>? authenticateBusinessCredential = null)
+    Func<string, CancellationToken, Task<CachedOperatorCredential?>>? authenticateBusinessCredential = null,
+    (Func<byte[], byte[]> Protect, Func<byte[], byte[]> Unprotect)? cacheProtection = null)
 {
     private static readonly byte[] Entropy = Encoding.UTF8.GetBytes("Huaizhou.Exam.Management.OperatorCache.v1");
     private sealed record Session(AuthenticatedOperator Operator, CachedOperatorCredential? Credential, DateTimeOffset VerifiedAt, long Observation);
@@ -198,12 +199,12 @@ public sealed partial class ManagementOperatorSessions(
         return await new PostgresOperatorAccounts(dataSource).AuthenticateManagementCredentialAsync(token, cancellationToken).ConfigureAwait(false);
     }
 
-    // 只缓存 PBKDF2 哈希；Windows 本机加密作为额外保护，防止缓存文件被直接复制到别处读取。
-    private static byte[] Protect(byte[] plaintext) => OperatingSystem.IsWindows()
+    private bool CanCache => OperatingSystem.IsWindows() || cacheProtection.HasValue;
+    private byte[] Protect(byte[] plaintext) => OperatingSystem.IsWindows()
         ? ProtectedData.Protect(plaintext, Entropy, DataProtectionScope.LocalMachine)
-        : throw new PlatformNotSupportedException("服务管理程序只在 Windows 上运行。");
+        : cacheProtection!.Value.Protect(plaintext);
 
-    private static byte[] Unprotect(byte[] encrypted) => OperatingSystem.IsWindows()
+    private byte[] Unprotect(byte[] encrypted) => OperatingSystem.IsWindows()
         ? ProtectedData.Unprotect(encrypted, Entropy, DataProtectionScope.LocalMachine)
-        : throw new PlatformNotSupportedException("服务管理程序只在 Windows 上运行。");
+        : cacheProtection!.Value.Unprotect(encrypted);
 }

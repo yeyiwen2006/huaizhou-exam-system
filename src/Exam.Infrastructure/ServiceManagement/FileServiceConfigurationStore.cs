@@ -111,6 +111,7 @@ public sealed class FileServiceConfigurationStore : IServiceConfigurationStore
                     await Task.Delay(20, cancellationToken);
                 }
             }
+            if (OperatingSystem.IsLinux()) HighAvailability.FileConfirmationStore.FlushLinuxDirectory(_directory);
             return next;
         }
         finally

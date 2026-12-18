@@ -83,6 +83,7 @@ public sealed class NodeRetirementStore(string directory)
                     throw new IOException("旧节点隔离记录持久替换失败。", Marshal.GetExceptionForHR(Marshal.GetHRForLastWin32Error()));
             }
             else File.Move(temporary, path, overwrite: true);
+            if (OperatingSystem.IsLinux()) FileConfirmationStore.FlushLinuxDirectory(Path.GetDirectoryName(path)!);
         }
         finally { if (File.Exists(temporary)) File.Delete(temporary); }
     }
