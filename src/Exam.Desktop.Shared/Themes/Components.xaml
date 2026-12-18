@@ -70,7 +70,7 @@
         <Setter Property="FontSize" Value="{DynamicResource Font.Size.Caption}" />
         <Setter Property="FontWeight" Value="SemiBold" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
-        <Setter Property="Margin" Value="0,0,0,6" />
+        <Setter Property="Margin" Value="0,0,0,3" />
     </Style>
 
     <!-- 无阴影卡片：嵌套或密集排布时使用 -->
@@ -119,10 +119,15 @@
                         <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
                             <TextBlock Style="{StaticResource PageTitle}"
                                        Text="{Binding Header, RelativeSource={RelativeSource TemplatedParent}}" />
-                            <TextBlock Style="{StaticResource PageSubtitle}"
+                            <TextBlock x:Name="Summary" Style="{StaticResource PageSubtitle}"
                                        Text="{Binding Content, RelativeSource={RelativeSource TemplatedParent}}" />
                         </StackPanel>
                     </DockPanel>
+                    <ControlTemplate.Triggers>
+                        <Trigger Property="Content" Value="{x:Null}">
+                            <Setter TargetName="Summary" Property="Visibility" Value="Collapsed" />
+                        </Trigger>
+                    </ControlTemplate.Triggers>
                 </ControlTemplate>
             </Setter.Value>
         </Setter>
@@ -161,10 +166,20 @@
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.OnDark}" />
     </Style>
 
+    <Style x:Key="LoginBand" TargetType="Border" BasedOn="{StaticResource BrandBand}">
+        <Setter Property="MinHeight" Value="108" />
+        <Setter Property="Padding" Value="28,22,28,15" />
+    </Style>
+
+    <Style x:Key="LoginBand.Title" TargetType="TextBlock" BasedOn="{StaticResource BrandBand.Title}">
+        <Setter Property="FontSize" Value="24" />
+        <Setter Property="Margin" Value="0,16,0,0" />
+    </Style>
+
     <Style x:Key="BrandBand.Caption" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{DynamicResource Font.Family}" />
         <Setter Property="FontSize" Value="{DynamicResource Font.Size.Caption}" />
-        <Setter Property="Foreground" Value="{DynamicResource Brush.Nav.Text}" />
+        <Setter Property="Foreground" Value="{DynamicResource Brush.Brand.Caption}" />
         <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
 

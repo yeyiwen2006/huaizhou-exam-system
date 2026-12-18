@@ -77,7 +77,9 @@ public sealed class StudentSession : ObservableObject
         }
     }
 
-    public string CandidateDisplay => Candidate is null ? "未登录" : Candidate.Identity.Name;
+    public string CandidateDisplay => Candidate?.Identity is { } identity
+        ? $"{identity.Name}  准考证号：{identity.AdmissionNo}"
+        : "未登录";
 
     /// <summary>登录后填充（含 SessionId 与报名考试范围）。</summary>
     public StudentSessionResult? LoginResult { get; private set; }

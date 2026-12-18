@@ -11,7 +11,7 @@
     <FontFamily x:Key="Font.Family">Microsoft YaHei UI, Microsoft YaHei, SimHei, SimSun</FontFamily>
     <FontFamily x:Key="Font.Family.Mono">Consolas, Cascadia Mono, Courier New</FontFamily>
 
-    <sys:Double x:Key="Font.Size.Caption">12</sys:Double>
+    <sys:Double x:Key="Font.Size.Caption">14</sys:Double>
     <sys:Double x:Key="Font.Size.Body">14</sys:Double>
     <sys:Double x:Key="Font.Size.Body.Large">16</sys:Double>
     <sys:Double x:Key="Font.Size.Subtitle">18</sys:Double>

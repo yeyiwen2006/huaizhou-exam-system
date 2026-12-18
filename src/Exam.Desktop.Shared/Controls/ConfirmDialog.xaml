@@ -10,10 +10,10 @@
         FontFamily="{DynamicResource Font.Family}"
         MinWidth="380"
         MaxWidth="520">
-    <Grid Margin="20">
+    <Grid Margin="20,25">
         <Grid.RowDefinitions>
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
+            <RowDefinition Height="*" />
             <RowDefinition Height="Auto" />
         </Grid.RowDefinitions>
 
@@ -24,9 +24,10 @@
                    FontWeight="Bold"
                    Foreground="{DynamicResource Brush.Text.Primary}" />
 
-        <ContentControl x:Name="BodyHost"
-                        Grid.Row="1"
-                        Margin="0,12,0,0" />
+        <ScrollViewer Grid.Row="1" Margin="0,12,0,0"
+                      HorizontalScrollBarVisibility="Disabled" VerticalScrollBarVisibility="Auto" Focusable="False">
+            <ContentControl x:Name="BodyHost" />
+        </ScrollViewer>
 
         <StackPanel x:Name="ActionsPanel" Grid.Row="2"
                     Orientation="Horizontal"

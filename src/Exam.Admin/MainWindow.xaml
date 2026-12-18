@@ -154,28 +154,33 @@
             <!-- 已登录状态栏：账号信息 + 退出登录 + 服务器状态 + 当前考试条。 -->
             <Border Style="{StaticResource TopBar}">
                 <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
+                    <Button x:Name="LogoutButton" Grid.Column="1" Grid.RowSpan="2" VerticalAlignment="Center" Margin="12,0,0,0"
+                            Content="退出登录" Style="{StaticResource Btn.Secondary}" MinWidth="96" Padding="14,0"
+                            IsEnabled="{Binding Connection.IsAuthenticated}" Click="OnLogoutRequested" />
                     <DockPanel>
-                        <Button x:Name="LogoutButton" DockPanel.Dock="Right" Content="退出登录" Style="{StaticResource Btn.Secondary}" MinWidth="96" Padding="14,0"
-                                IsEnabled="{Binding Connection.IsAuthenticated}" Click="OnLogoutRequested" />
                         <Border Style="{StaticResource IconTile}" Width="36" Height="36" CornerRadius="9" Margin="0,0,12,0">
                             <Path Style="{StaticResource IconTile.Glyph}" Data="{StaticResource Icon.Users}" Width="18" Height="18" />
                         </Border>
                         <TextBlock Text="{Binding Connection.AccountTitle}" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
                     </DockPanel>
-                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,0">
+                    <WrapPanel Grid.Row="1" Margin="0,8,0,0">
                         <Path Data="{StaticResource Icon.Server}" Style="{StaticResource IconTile.Glyph}" Width="13" Height="13"
                               Stroke="{DynamicResource Brush.Text.Secondary}" StrokeThickness="1.5" Margin="0,0,6,0" />
                         <TextBlock Text="{Binding Connection.Status}" Style="{StaticResource CaptionText}" VerticalAlignment="Center" />
                         <Button Content="试卷导入中，查看进度" Style="{StaticResource Btn.Secondary}" Padding="12,0" Margin="16,0,0,0"
                             Visibility="{Binding HasImportActivity, Converter={StaticResource BoolToVis}}" Command="{Binding ShowImportProgressCommand}"/>
-                    </StackPanel>
+                    </WrapPanel>
                     <!-- 当前考试：进入某场考试或新建考试时显示，不在主页显示。 -->
-                    <Border Grid.Row="2" Margin="-28,12,-28,-12" Padding="28,10"
+                    <Border Grid.Row="2" Grid.ColumnSpan="2" Margin="-28,12,-28,-12" Padding="28,10"
                             Background="{DynamicResource Brush.Primary.Soft}"
                             Visibility="{Binding ShowCurrentExamBar, Converter={StaticResource BoolToVis}}">
                         <DockPanel>
@@ -199,8 +204,7 @@
                             <Button Content="刷新" Style="{StaticResource ActionButton}" Margin="0,0,8,0" Command="{Binding Home.RefreshCommand}"/>
                             <Button Content="添加考试" Style="{StaticResource PrimaryAction}" Margin="0" Command="{Binding Home.AddExamCommand}"/>
                         </StackPanel>
-                        <HeaderedContentControl Style="{StaticResource PageHeading}" Header="全部考试" Tag="{StaticResource Icon.Layers}" Margin="0"
-                                                Content="点击考试进入设置、监控和成绩统计，或添加一场考试。" />
+                        <HeaderedContentControl Style="{StaticResource PageHeading}" Header="全部考试" Tag="{StaticResource Icon.Layers}" Margin="0" />
                     </DockPanel>
                     <TextBlock Text="{Binding Home.Status}" Style="{StaticResource CaptionText}" Margin="0,0,0,12"/>
                     <StackPanel Margin="0,0,0,12" Visibility="{Binding Home.HasArchiveStatus, Converter={StaticResource BoolToVis}}">
@@ -218,25 +222,24 @@
         <TabItem Header="考试设置" Tag="{StaticResource Icon.Calendar}" IsEnabled="{Binding CanEditSettings}">
             <ScrollViewer Style="{StaticResource PageScroller}">
                 <StackPanel Style="{StaticResource PageBody}">
-                    <HeaderedContentControl Style="{StaticResource PageHeading}" Header="{Binding Exam.Heading}" Tag="{StaticResource Icon.Calendar}"
-                                    Content="填写考试名称、起止时间、科目与题组计分规则，保存到服务器后由此生成学生端的考试说明。" />
+                    <HeaderedContentControl Style="{StaticResource PageHeading}" Header="{Binding Exam.Heading}"
+                                            Tag="{StaticResource Icon.Calendar}" Margin="0,0,0,14" />
                     <Border Style="{StaticResource CardGap}">
                         <StackPanel>
-                            <TextBlock Text="考试基础信息" Style="{StaticResource CardHeading}" />
-                            <TextBlock Text="考试名称会用作试题文件名的开头，不能包含 \ / : * ? &quot; &lt; &gt; | 等字符；时间按“年-月-日 时:分”填写。" Style="{StaticResource CardNote}" />
+                            <TextBlock Text="考试基础信息" Style="{StaticResource CardHeading}" Margin="0,0,0,12" />
                             <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="1.4*"/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0">
-                                    <TextBlock Text="考试名称" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Text="考试名称（不能包含 \ / : * ? &quot; &lt; &gt; | 等字符）" Style="{StaticResource FormLabel}" TextWrapping="Wrap"/>
                                     <TextBox Style="{StaticResource FormTextBox}" IsEnabled="{Binding Exam.IsNameEditable}"
                                              Text="{Binding Exam.Name, UpdateSourceTrigger=PropertyChanged}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1">
-                                    <TextBlock Text="开始时间" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Text="开始时间（年-月-日 时:分）" Style="{StaticResource FormLabel}"/>
                                     <TextBox Style="{StaticResource FormTextBox}" IsEnabled="{Binding Exam.CanEditTime}" Text="{Binding Exam.ScheduledStartText, UpdateSourceTrigger=PropertyChanged}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2">
-                                    <TextBlock Text="结束时间" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Text="结束时间（年-月-日 时:分）" Style="{StaticResource FormLabel}"/>
                                     <TextBox Style="{StaticResource FormTextBox}" Margin="0,0,0,12" IsEnabled="{Binding Exam.CanEditTime}" Text="{Binding Exam.ScheduledEndText, UpdateSourceTrigger=PropertyChanged}"/>
                                 </StackPanel>
                             </Grid>
@@ -246,26 +249,16 @@
                                      Text="{Binding Exam.ScheduleChangeReason, UpdateSourceTrigger=PropertyChanged}"/>
                             <Border Height="1" Background="{DynamicResource Brush.Border}" Margin="0,4,0,14" />
                             <WrapPanel>
-                                <StackPanel Margin="0,0,48,8">
-                                    <Button Content="校验并生成说明" Style="{StaticResource ActionButton}" HorizontalAlignment="Left" Command="{Binding Exam.RefreshInstructionsCommand}"/>
-                                    <TextBlock Text="检查并预览考试说明，不会保存到服务器。" Style="{StaticResource CaptionText}" TextWrapping="NoWrap"/>
-                                </StackPanel>
-                                <StackPanel Margin="0,0,48,8">
-                                    <Button Content="保存考试设置" Style="{StaticResource PrimaryAction}" HorizontalAlignment="Left" Command="{Binding Exam.SaveCommand}"/>
-                                    <TextBlock Text="把本页填写的考试设置保存到服务器。" Style="{StaticResource CaptionText}" TextWrapping="NoWrap"/>
-                                </StackPanel>
-                                <StackPanel Margin="0,0,0,8">
-                                    <Button Content="重新从服务器读取当前考试" Style="{StaticResource ActionButton}" HorizontalAlignment="Left" Command="{Binding Exam.ReloadCommand}"/>
-                                    <TextBlock Text="读取已保存设置，覆盖本页未保存的修改。" Style="{StaticResource CaptionText}" TextWrapping="NoWrap"/>
-                                </StackPanel>
+                                <Button Content="校验并在本机生成说明" Style="{StaticResource ActionButton}" Command="{Binding Exam.RefreshInstructionsCommand}"/>
+                                <Button Content="保存考试设置至服务器" Style="{StaticResource PrimaryAction}" Command="{Binding Exam.SaveCommand}"/>
+                                <Button Content="重新从服务器读取当前考试" Style="{StaticResource ActionButton}" Command="{Binding Exam.ReloadCommand}"/>
                             </WrapPanel>
                             <TextBlock Text="{Binding Exam.Status}" Style="{StaticResource StatusLine}"/>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource CardGap}">
                         <StackPanel>
-                            <TextBlock Text="科目与题组" Style="{StaticResource CardHeading}" />
-                            <TextBlock Text="先在上表选中一个科目，再在下表编辑它的题组和计分规则。" Style="{StaticResource CardNote}" />
+                            <TextBlock Text="科目与题组" Style="{StaticResource CardHeading}" Margin="0,0,0,12"/>
                             <DataGrid Style="{StaticResource ExamSettingsGrid}" ItemsSource="{Binding Exam.Subjects}" SelectedItem="{Binding Exam.SelectedSubject}" IsEnabled="{Binding Exam.IsSettingsEditable}" IsReadOnly="False" MinHeight="150" MaxHeight="260" Margin="0,0,0,6">
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Visibility="Collapsed" IsReadOnly="True" Header="科目编号" Binding="{Binding SubjectId, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
@@ -391,7 +384,7 @@
                             <StackPanel>
                                 <TextBlock Text="校验结果" Style="{StaticResource CardHeading}"/>
                                 <Border Style="{StaticResource Hint}" Margin="0,10,0,0">
-                                    <TextBlock Text="{Binding Exam.ValidationSummary}" Style="{StaticResource BodyText}"/>
+                                    <TextBlock Text="{Binding Exam.ValidationSummary}" Style="{StaticResource BodyText}" LineHeight="23" />
                                 </Border>
                             </StackPanel>
                         </Border>
@@ -422,7 +415,7 @@
             <ScrollViewer Style="{StaticResource PageScroller}">
                 <StackPanel Style="{StaticResource PageBody}">
                     <HeaderedContentControl Style="{StaticResource PageHeading}" Header="试卷导入与发布"
-                        Content="选择当前考试的本地逐题目录或 ZIP；检查、逐题预览和明确确认后，才会正式发布。"/>
+                                            Tag="{StaticResource Icon.Document}" Margin="0,0,0,14"/>
                     <Border Style="{StaticResource CardGap}">
                         <StackPanel>
                             <TextBlock Text="当前考试" Style="{StaticResource FormLabel}"/>
@@ -442,7 +435,6 @@
                                     <TextBlock Style="{StaticResource CaptionText}" TextWrapping="Wrap"><Run FontWeight="SemiBold">逐题 .tex 文件</Run><Run>　每题一个，命名为“考试名称_题号.tex”，如“模拟考试_1.tex”；名称和题号须与清单一致，通常放在 questions/ 中。</Run></TextBlock>
                                     <TextBlock Style="{StaticResource CaptionText}" TextWrapping="Wrap"><Run FontWeight="SemiBold">server-only/answer-key.json</Run><Run>　完整参考答案。</Run></TextBlock>
                                     <TextBlock Style="{StaticResource CaptionText}" TextWrapping="Wrap"><Run FontWeight="SemiBold">styles/、figures/ 等资源目录</Run><Run>　题目用到的样式、图片及其他资源，按清单和 TeX 中的路径放齐。</Run></TextBlock>
-                                    <TextBlock Text="点击“检查并生成预览”会编译出逐题 PDF，无需提前提供 PDF。" Style="{StaticResource CaptionText}" TextWrapping="Wrap" Margin="0,6,0,0"/>
                                 </StackPanel>
                             </Border>
                             <TextBlock Text="本次修改备注（开考后修订必填，随版本一起记录）" Style="{StaticResource FormLabel}"/>
@@ -537,15 +529,13 @@
         <TabItem Header="考生名单" Tag="{StaticResource Icon.Users}" IsEnabled="{Binding HasCurrentExam}">
             <ScrollViewer Style="{StaticResource PageScroller}">
                 <StackPanel Style="{StaticResource PageBody}">
-                    <HeaderedContentControl Style="{StaticResource PageHeading}" Header="考生名单" Tag="{StaticResource Icon.Users}"
-                                    Content="手工录入或从 Excel 整体导入考生；任一行有错误都会阻止整批导入。" />
+                    <HeaderedContentControl Style="{StaticResource PageHeading}" Header="考生名单" Tag="{StaticResource Icon.Users}" />
                     <Border Style="{StaticResource CardGap}">
                         <StackPanel>
-                            <DockPanel>
-                                <Button DockPanel.Dock="Right" Content="重新读取名册" Style="{StaticResource ActionButton}" Command="{Binding Roster.RefreshCommand}"/>
-                                <TextBlock Text="手工录入与 Excel 导入" Style="{StaticResource CardHeading}" />
+                            <DockPanel Margin="0,0,0,6">
+                                <Button DockPanel.Dock="Right" Content="重新读取名册" Style="{StaticResource ActionButton}" Margin="12,0,0,0" Command="{Binding Roster.RefreshCommand}"/>
+                                <TextBlock Text="手工录入与 Excel 导入" Style="{StaticResource CardHeading}" VerticalAlignment="Center" Margin="0" />
                             </DockPanel>
-                            <TextBlock Text="班级与准考证号均为纯数字文本，保留前导零。" Style="{StaticResource CardNote}" />
                             <Grid IsEnabled="{Binding Roster.CanEdit}">
                                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0"><TextBlock Text="姓名" Style="{StaticResource FormLabel}"/><TextBox Style="{StaticResource FormTextBox}" Text="{Binding Roster.Name, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
@@ -566,7 +556,7 @@
                         <StackPanel>
                             <TextBlock Text="导入预览" Style="{StaticResource CardHeading}" />
                             <TextBlock Text="任一错误都会阻止整批导入；修正 Excel 后重新预览。" Style="{StaticResource CardNote}" />
-                            <DataGrid ItemsSource="{Binding Roster.PreviewRows}" Height="220">
+                            <DataGrid ItemsSource="{Binding Roster.PreviewRows}" MaxHeight="220">
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="行" Binding="{Binding RowNumber}" Width="60"/><DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="*"/>
                                     <DataGridTextColumn Header="班级" Binding="{Binding ClassText}" Width="*"/><DataGridTextColumn Header="准考证号" Binding="{Binding AdmissionNo}" Width="*"/>
@@ -596,8 +586,7 @@
         <TabItem Header="考试监控" Tag="{StaticResource Icon.Monitor}" IsEnabled="{Binding HasCurrentExam}" IsSelected="{Binding Monitoring.IsPageActive, Mode=TwoWay}">
             <ScrollViewer Style="{StaticResource PageScroller}">
                 <StackPanel Style="{StaticResource PageBody}">
-                    <HeaderedContentControl Style="{StaticResource PageHeading}" Header="考试监控" Tag="{StaticResource Icon.Monitor}"
-                                    Content="查看考生在线、作答和答卷回收的权威状态，处理多设备冲突、请求补传和重发考试指令。" />
+                    <HeaderedContentControl Style="{StaticResource PageHeading}" Header="考试监控" Tag="{StaticResource Icon.Monitor}" />
                     <Border Style="{StaticResource CardGap}">
                         <StackPanel>
                             <DockPanel>
@@ -607,8 +596,8 @@
                                         ToolTip="将本场实际参加考试的所有考生导出到 Excel，不受下方筛选条件影响。"
                                         Command="{Binding Monitoring.ExportAttendanceCommand}"/>
                                 <StackPanel>
-                                    <TextBlock Text="考生参加考试与在线状态" Style="{StaticResource CardHeading}" />
-                                    <TextBlock Text="本页每 0.75 秒刷新，离线考生仍计入实际参加考试人数。导出的 Excel 包含本场实际参加考试的所有考生，不受筛选影响。" Style="{StaticResource CardNote}" />
+                                    <TextBlock Text="考生状态" Style="{StaticResource CardHeading}" />
+                                    <TextBlock Text="离线考生计入人数。导出名单包含全场实际参加考试的考生，不受筛选影响。" Style="{StaticResource CardNote}" />
                                 </StackPanel>
                             </DockPanel>
                             <WrapPanel Margin="0,8,0,8">
@@ -637,9 +626,12 @@
                                     <Button Content="清除筛选" Style="{StaticResource ActionButton}" Margin="0" VerticalAlignment="Center" Command="{Binding Monitoring.ClearFiltersCommand}"/>
                                 </StackPanel>
                             </WrapPanel>
-                            <WrapPanel>
-                                <TextBlock Text="{Binding Monitoring.CountsText}" Style="{StaticResource MonitoringNote}" FontWeight="SemiBold" Margin="0,0,24,10" />
-                                <TextBlock Text="{Binding Monitoring.AsOfText}" Style="{StaticResource MonitoringNote}" />
+                            <WrapPanel VerticalAlignment="Center">
+                                <Border Background="{DynamicResource Brush.Primary.Soft}" CornerRadius="6" Padding="12,6" Margin="0,0,16,10">
+                                    <TextBlock Text="{Binding Monitoring.CountsText}" Style="{StaticResource MonitoringNote}" FontSize="14"
+                                               Foreground="{DynamicResource Brush.Primary.Pressed}" FontWeight="SemiBold" Margin="0"/>
+                                </Border>
+                                <TextBlock Text="{Binding Monitoring.AsOfText}" Style="{StaticResource MonitoringNote}" VerticalAlignment="Center"/>
                             </WrapPanel>
                             <TextBlock Text="{Binding Monitoring.RefreshNote}" Style="{StaticResource MonitoringNote}" TextWrapping="Wrap" />
                             <TextBlock Text="{Binding Monitoring.Status}" Style="{StaticResource MonitoringNote}" TextWrapping="Wrap"/>
@@ -765,8 +757,7 @@
                             <Button Content="刷新" Style="{StaticResource ActionButton}" Margin="0,0,8,0" Command="{Binding Home.RefreshCommand}"/>
                             <Button Content="返回全部考试" Style="{StaticResource PrimaryAction}" Margin="0" Command="{Binding BackToHomeCommand}"/>
                         </StackPanel>
-                        <HeaderedContentControl Style="{StaticResource PageHeading}" Header="隐藏的考试" Tag="{StaticResource Icon.Layers}" Margin="0"
-                                                Content="点击卡片继续管理考试，或按隐藏范围取消隐藏。"/>
+                        <HeaderedContentControl Style="{StaticResource PageHeading}" Header="隐藏的考试" Tag="{StaticResource Icon.Layers}" Margin="0" />
                     </DockPanel>
                     <TextBlock Text="{Binding Home.Status}" Style="{StaticResource CaptionText}" Margin="0,0,0,12"/>
                     <TextBlock Text="暂无隐藏的考试。">
@@ -789,12 +780,10 @@
         <TabItem Header="设备与试场" Tag="{StaticResource Icon.Device}" IsEnabled="{Binding Connection.IsConnected}">
             <ScrollViewer Style="{StaticResource PageScroller}">
                 <StackPanel Style="{StaticResource PageBody}">
-                    <HeaderedContentControl Style="{StaticResource PageHeading}" Header="设备与试场" Tag="{StaticResource Icon.Device}"
-                        Content="查看已连接的学生端、当前考生与连接情况；试场和转组记录保存在服务器。"/>
+                    <HeaderedContentControl Style="{StaticResource PageHeading}" Header="设备与试场" Tag="{StaticResource Icon.Device}" />
                     <Border Style="{StaticResource CardGap}">
                         <StackPanel>
                             <TextBlock Text="设备目录" Style="{StaticResource CardHeading}"/>
-                            <TextBlock Text="按学生端编号、姓名、班级或准考证号查询；在线状态与当前业务页面分别显示。页面打开时自动刷新，也可手动刷新。" Style="{StaticResource CardNote}"/>
                             <WrapPanel>
                                 <StackPanel Width="270" Margin="0,0,12,0">
                                     <TextBlock Text="学生端编号或考生信息" Style="{StaticResource FormLabel}"/>
@@ -840,8 +829,7 @@
                                     DisplayMemberPath="Name" Width="190" Margin="0,0,12,10"/>
                                 <Button Content="转入所选试场" Style="{StaticResource PrimaryAction}" Command="{Binding Activation.MoveDevicesCommand}"/>
                             </WrapPanel>
-                            <TextBlock Text="勾选复选框时，转移所有勾选的设备；没有勾选时，只转移表格中高亮选中的一台设备。" Style="{StaticResource CaptionText}"/>
-                            <TextBlock Text="多台设备一起转组时，任一台未能转入，整批保持原试场。" Style="{StaticResource CaptionText}"/>
+                            <TextBlock Text="优先转移勾选的设备，未勾选时只转移高亮的那台。任一设备转入失败，整批保留在原试场。" Style="{StaticResource CaptionText}" TextWrapping="Wrap"/>
                             <TextBlock Text="{Binding Activation.Status}" Style="{StaticResource StatusLine}"/>
                             <Border Height="1" Background="{DynamicResource Brush.Border}" Margin="0,14"/>
                             <DockPanel Margin="0,0,0,12">
@@ -907,7 +895,7 @@
                         <Button DockPanel.Dock="Right" Content="刷新" Style="{StaticResource ActionButton}" Margin="0" VerticalAlignment="Center"
                                 Command="{Binding Accounts.RefreshCommand}"/>
                         <HeaderedContentControl Style="{StaticResource PageHeading}" Header="考务账号管理" Tag="{StaticResource Icon.Lock}" Margin="0"
-                                                Content="新注册的考务账号经管理员批准后才能登录；账号停用后立即退出登录。" />
+                                                Content="新账号需管理员批准。停用账号会立即退出登录。" />
                     </DockPanel>
                     <TextBlock Text="{Binding Accounts.Status}" Style="{StaticResource CaptionText}" Margin="0,0,0,12"/>
                     <Border Style="{StaticResource CardGap}">

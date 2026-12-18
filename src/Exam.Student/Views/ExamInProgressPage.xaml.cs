@@ -48,13 +48,6 @@ public partial class ExamInProgressPage : UserControl
     private bool _jumping;
     private IReadOnlyList<string>? _changedQuestionIds;
 
-    /// <summary>右下角时钟胶囊（因 XAML 命名作用域限制经绑定注入）。</summary>
-    public StatusPill ClockPillContent { get; } = new()
-    {
-        Text = "--:--",
-        Level = StatusLevel.Info,
-    };
-
     /// <summary>提交按钮启用状态（RightContent 命名作用域限制，经 INPC 绑定驱动）。</summary>
     public SubmitButtonState Submit { get; } = new();
     private DispatcherTimer? _clock;
@@ -595,18 +588,18 @@ public partial class ExamInProgressPage : UserControl
         // 时间只取服务器时钟；尚未校时时显示占位，不使用本机时间。
         if (!App.Services.Clock.IsSynchronized)
         {
-            ClockPillContent.Text = "--:--";
+            ClockText.Text = "--:--";
             return;
         }
 
         var now = App.Services.Clock.UtcNow;
-        var clock = now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
+        var clock = now.ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
         // 优先使用 ScheduleChanged 指令中服务端下发的最新结束时间；未收到更新时回退到原始计划。
         var scheduledEnd = _runtime.Manager.OverriddenScheduledEnd ?? _exam.ScheduledEnd;
         var remain = scheduledEnd - now;
-        ClockPillContent.Text = remain > TimeSpan.Zero
-            ? $"{clock} · 剩余 {ExamCountdown.FormatRemaining(remain)}"
-            : $"{clock} · 考试时间已到";
+        ClockText.Text = remain > TimeSpan.Zero
+            ? $"{clock} 距离考试结束{ExamCountdown.FormatRemaining(remain)}"
+            : $"{clock} 考试结束时间已到";
     }
 
     private async void OnSubmit(object sender, RoutedEventArgs e)
@@ -755,7 +748,7 @@ public partial class ExamInProgressPage : UserControl
         var question = _currentQuestionId is not null ? _navigator?.Find(_currentQuestionId) : null;
         CurrentQuestionText.Text = question is null
             ? "正在准备试题"
-            : $"第 {question.QuestionNo} 题 · {QuestionTypeTitle(question.QuestionType)}";
+            : $"第{question.QuestionNo}题（{QuestionTypeTitle(question.QuestionType)}）";
         MarkButton.Content = question is not null && _runtime.Answers?.Marks.Contains(question.QuestionId) == true
             ? "取消标记"
             : "标记本题";

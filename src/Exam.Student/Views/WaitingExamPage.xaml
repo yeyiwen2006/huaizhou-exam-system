@@ -21,7 +21,7 @@
         </controls:PageHeader>
 
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="32,28,32,32" MaxWidth="880">
+            <StackPanel Margin="32,20" MaxWidth="920">
 
                 <!-- 考试信息：名称、状态、时间与倒计时 -->
                 <Border Style="{StaticResource Card}" Padding="0">
@@ -34,10 +34,10 @@
                                 </Grid.ColumnDefinitions>
                                 <StackPanel>
                                     <TextBlock Style="{StaticResource BrandBand.Caption}" Text="等待考试" />
-                                    <TextBlock Style="{StaticResource BrandBand.Title}" Margin="0,6,0,0" TextWrapping="Wrap"
+                                    <TextBlock Style="{StaticResource BrandBand.Title}" Margin="0,3,0,0" TextWrapping="Wrap"
                                                Text="{Binding ExamName, RelativeSource={RelativeSource AncestorType=UserControl}}" />
                                 </StackPanel>
-                                <Border Grid.Column="1" Background="{DynamicResource Brush.Surface}" CornerRadius="{DynamicResource Radius.Pill}"
+                                <Border x:Name="StateBadge" Grid.Column="1" Background="{DynamicResource Brush.Surface}" CornerRadius="{DynamicResource Radius.Pill}"
                                         Padding="2" VerticalAlignment="Center">
                                     <controls:StatusPill x:Name="StatePill"
                                                          Text="尚未确认参加考试"
@@ -91,20 +91,18 @@
                 <Border Style="{StaticResource Card}" Margin="0,12,0,0">
                     <StackPanel>
                         <DockPanel>
+                            <Button x:Name="RetryDownloadButton" DockPanel.Dock="Right" Style="{StaticResource Btn.Secondary}"
+                                    Content="重新下载" Click="OnRetryDownload" />
                             <Border Style="{StaticResource IconTile}" Width="32" Height="32" CornerRadius="8" VerticalAlignment="Center">
                                 <Path Style="{StaticResource IconTile.Glyph}" Data="{StaticResource Icon.Download}" Width="16" Height="16" />
                             </Border>
                             <TextBlock Style="{StaticResource SectionTitle}" Text="试题下载" Margin="12,0,0,0" VerticalAlignment="Center" />
-                        </DockPanel>
-                        <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
-                            <controls:StatusPill x:Name="DownloadPill"
+                            <controls:StatusPill x:Name="DownloadPill" Margin="12,0,0,0" VerticalAlignment="Center" HorizontalAlignment="Left"
                                                  Text="正在准备下载…"
                                                  Level="Neutral" />
-                        </StackPanel>
+                        </DockPanel>
                         <ProgressBar x:Name="DownloadBar" Minimum="0" Maximum="100" Height="8" Margin="0,12,0,0" />
-                        <TextBlock x:Name="DownloadDetail" Style="{StaticResource CaptionText}" Margin="0,6,0,0" />
-                        <Button x:Name="RetryDownloadButton" Style="{StaticResource Btn.Secondary}"
-                                Content="重新下载" HorizontalAlignment="Left" Margin="0,12,0,0" Click="OnRetryDownload" />
+                        <TextBlock x:Name="DownloadDetail" Style="{StaticResource CaptionText}" TextWrapping="Wrap" Margin="0,6,0,0" />
                     </StackPanel>
                 </Border>
 
@@ -134,7 +132,7 @@
                             </Border>
                             <TextBlock Style="{StaticResource SectionTitle}" Text="参加考试确认" Margin="12,0,0,0" VerticalAlignment="Center" />
                         </DockPanel>
-                        <TextBlock x:Name="ConfirmHint" Style="{StaticResource BodyText}" Margin="0,8,0,0"
+                        <TextBlock x:Name="ConfirmHint" Style="{StaticResource BodyText}" Margin="0,8,0,0" TextWrapping="Wrap"
                                    Text="试题和考试说明下载完成后，才能确认参加考试。" />
                         <StackPanel Orientation="Horizontal" Margin="0,12,0,0">
                             <Button x:Name="ConfirmButton" Style="{StaticResource Btn.Primary}" Content="确认参加考试" MinWidth="112" Padding="16,0"

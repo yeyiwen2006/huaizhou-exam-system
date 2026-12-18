@@ -63,7 +63,7 @@ public static class ExamArchiveDialogs
         dialog.SetResourceReference(Control.BackgroundProperty, "Brush.Surface");
         dialog.SetResourceReference(Control.ForegroundProperty, "Brush.Text.Primary");
         dialog.SetResourceReference(Control.FontFamilyProperty, "Font.Family");
-        var body = new StackPanel { Margin = new Thickness(24) };
+        var body = new StackPanel { Margin = new Thickness(24, 29, 24, 29) };
         var heading = new TextBlock { Text = title, FontSize = 21, FontWeight = FontWeights.SemiBold, Margin = new Thickness(0, 0, 0, 8) };
         body.Children.Add(heading);
         dialog.Content = new ScrollViewer { Content = body, VerticalScrollBarVisibility = ScrollBarVisibility.Auto };
@@ -72,7 +72,7 @@ public static class ExamArchiveDialogs
 
     private static TextBlock AddText(Panel body, string text)
     {
-        var block = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 14, Margin = new Thickness(0, 4, 0, 8) };
+        var block = new TextBlock { Text = text, TextWrapping = TextWrapping.Wrap, FontSize = 16, LineHeight = 23, Margin = new Thickness(0, 4, 0, 8) };
         body.Children.Add(block);
         return block;
     }

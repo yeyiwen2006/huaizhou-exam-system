@@ -636,7 +636,7 @@
                             <DockPanel>
                                 <!-- 侧栏顶部系统标识 -->
                                 <StackPanel DockPanel.Dock="Top" Orientation="Horizontal" Margin="20,22,16,22">
-                                    <Border Width="38" Height="38"
+                                    <Border Width="42" Height="42"
                                             CornerRadius="10"
                                             Background="{DynamicResource Brush.Brand.Gradient}">
                                         <Path Data="{DynamicResource Icon.Logo}"

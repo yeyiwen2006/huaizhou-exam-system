@@ -434,8 +434,8 @@ public partial class WaitingExamPage : UserControl
             ExamPackageManager.Phase.Revoked => ("本机不能继续答题", StatusLevel.Danger, "请联系监考人员。"),
             ExamPackageManager.Phase.Withdrawn => ("已退出考试", StatusLevel.Neutral, "已退出本场考试，请返回选择考试页面。"),
             ExamPackageManager.Phase.Downloaded when manager?.Participation is { BusinessState: not ParticipationBusinessState.NotParticipating } =>
-                ("资料已就绪", StatusLevel.Success, "已确认参加考试，请点击“继续参加考试”。"),
-            ExamPackageManager.Phase.Downloaded => ("资料已就绪", StatusLevel.Success, "请阅读考试说明后点击“确认参加考试”。"),
+                (string.Empty, StatusLevel.Success, "已确认参加考试，请点击“继续参加考试”。"),
+            ExamPackageManager.Phase.Downloaded => (string.Empty, StatusLevel.Success, "请阅读考试说明后点击“确认参加考试”。"),
             _ when manager?.DeviceDecisionPending == true =>
                 ("等待监考人员处理", StatusLevel.Warning, "该考生账号已在另一台设备进入本场考试，请联系监考人员。处理完成后本机将自动继续。"),
             _ when manager?.Participation is { BusinessState: not ParticipationBusinessState.NotParticipating } =>
@@ -449,6 +449,7 @@ public partial class WaitingExamPage : UserControl
                 (_runtime.Answers?.HasPendingSubmission == true ? "答卷待保存" : "正在交卷",
                     StatusLevel.Warning, "本机存在已提交的答卷，正在继续交卷，不能重新作答。");
         }
+        StateBadge.Visibility = string.IsNullOrEmpty(StatePill.Text) ? Visibility.Collapsed : Visibility.Visible;
         // 本机答卷卡片只在需要考生知道时出现；技术原因放在悬停说明里。
         var localError = _runtime?.LocalStateError;
         var localNotice = !string.IsNullOrWhiteSpace(localError)

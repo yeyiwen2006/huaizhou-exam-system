@@ -25,7 +25,6 @@
                 <Grid>
                     <StackPanel>
                         <TextBlock Style="{StaticResource PageTitle}" Text="选择考试" />
-                        <TextBlock Style="{StaticResource PageSubtitle}" Text="选择考务端已开放的考试并申请进入。" />
                         <TextBlock x:Name="CurrentTimeText"
                                    Style="{StaticResource BodyText}"
                                    Text="正在同步服务器时间…"
@@ -46,7 +45,6 @@
                             <Path Style="{StaticResource IconTile.Glyph}" Data="{StaticResource Icon.Users}" />
                         </Border>
                         <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Style="{StaticResource FieldLabel}" Text="个人登录状态" Margin="0,0,0,2" />
                             <TextBlock x:Name="CandidateText"
                                        Style="{StaticResource BodyText}"
                                        Text="—" />
@@ -61,7 +59,7 @@
                                  IsOpen="{Binding HasSubmissionRecoveryStatus, Mode=OneWay}"
                                  Level="Info" Margin="0,8,0,0" />
 
-                <DockPanel Margin="0,24,0,0">
+                <DockPanel Margin="0,12,0,0">
                     <Button DockPanel.Dock="Right"
                             Style="{StaticResource Btn.Secondary}"
                             Content="刷新考试列表"
@@ -74,7 +72,7 @@
                 <ItemsControl x:Name="ExamList" Margin="0,12,0,0">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                            <Border Style="{StaticResource Card}" Padding="20,14" Margin="0,0,0,12">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />

@@ -17,6 +17,7 @@
     <SolidColorBrush x:Key="Brush.Primary.Soft" Color="#EAF1FB" />
     <SolidColorBrush x:Key="Brush.Primary.Variant" Color="#5B8AD4" />
     <SolidColorBrush x:Key="Brush.OnPrimary" Color="#FFFFFF" />
+    <SolidColorBrush x:Key="Brush.Brand.Caption" Color="#B9C7DD" />
 
     <!-- 品牌渐变：登录/激活卡片顶部与侧栏标识，只作装饰，不承载语义 -->
     <LinearGradientBrush x:Key="Brush.Brand.Gradient" StartPoint="0,0" EndPoint="1,1">
@@ -38,13 +39,13 @@
     <SolidColorBrush x:Key="Brush.Text.OnDark" Color="#FFFFFF" />
 
     <!-- 考务端侧栏导航（深色底，仅用于导航外壳） -->
-    <SolidColorBrush x:Key="Brush.Nav.Background" Color="#132A4C" />
+    <SolidColorBrush x:Key="Brush.Nav.Background" Color="#102745" />
     <SolidColorBrush x:Key="Brush.Nav.Hover" Color="#1C3863" />
-    <SolidColorBrush x:Key="Brush.Nav.Selected" Color="#24467A" />
-    <SolidColorBrush x:Key="Brush.Nav.Accent" Color="#7DB2FF" />
-    <SolidColorBrush x:Key="Brush.Nav.Text" Color="#B9C7DD" />
-    <SolidColorBrush x:Key="Brush.Nav.Text.Muted" Color="#7F93B3" />
-    <SolidColorBrush x:Key="Brush.Nav.Divider" Color="#26406A" />
+    <SolidColorBrush x:Key="Brush.Nav.Selected" Color="#214C85" />
+    <SolidColorBrush x:Key="Brush.Nav.Accent" Color="#91C1FF" />
+    <SolidColorBrush x:Key="Brush.Nav.Text" Color="#E1EDF8" />
+    <SolidColorBrush x:Key="Brush.Nav.Text.Muted" Color="#A1B9D1" />
+    <SolidColorBrush x:Key="Brush.Nav.Divider" Color="#2C465F" />
 
     <!-- 语义色：成功 / 已作答 -->
     <SolidColorBrush x:Key="Brush.Success" Color="#2E9E5B" />
