@@ -35,14 +35,16 @@ public sealed class StudentLoginWorkflow(DeviceStore store, IStudentApi api)
             await Task.Run(() => store.Save(record), ct);
         }
         api.ConfigureLoginConnection(record, host, port);
+        // 旧服务器按原班级文本查找。请求保留原值，核对回执时再统一班级写法。
         var envelope = await api.ConnectAndLoginAsync(new LoginStudentRequest(
             RequestIds.New(), record.DeviceId, record.Credential, name, classText, admissionNo), ct);
         if (!envelope.IsSuccess || envelope.Result is null)
             throw new StudentLoginException(envelope.Error ?? new ApiError("LOGIN_FAILED", "登录未完成，请重试。"));
         var result = envelope.Result;
         var number = result.Device.ClientNumber;
+        var normalizedClass = ClassNumberText.Normalize(classText);
         if (result.Device.DeviceId != record.DeviceId || result.Session.DeviceId != record.DeviceId ||
-            result.Session.Candidate.Name != name || result.Session.Candidate.ClassText != classText ||
+            result.Session.Candidate.Name != name || ClassNumberText.Normalize(result.Session.Candidate.ClassText) != normalizedClass ||
             result.Session.Candidate.AdmissionNo != admissionNo || string.IsNullOrWhiteSpace(result.Session.SessionId) ||
             result.Device.Status != ActivationStatus.Active || number.Length != 12 || !number.All(char.IsAsciiDigit) ||
             number[8..] == "0000" || number[..8] != result.Device.ActivationDate.ToString("yyyyMMdd", System.Globalization.CultureInfo.InvariantCulture) ||
@@ -63,7 +65,7 @@ public sealed class StudentLoginWorkflow(DeviceStore store, IStudentApi api)
         };
         await Task.Run(() => store.Save(record), ct);
         api.ConfigureConnection(record);
-        return (record, result.Session);
+        return (record, result.Session with { Candidate = result.Session.Candidate with { ClassText = normalizedClass } });
     }
 }
 
