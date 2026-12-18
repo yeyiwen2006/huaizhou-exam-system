@@ -71,6 +71,7 @@ internal sealed class VerifiedTimelineContinuation
             ["PGCLIENTENCODING"] = "UTF8",
             ["PGOPTIONS"] = ""
         };
+        if (!string.IsNullOrWhiteSpace(replication.Passfile)) environment["PGPASSFILE"] = replication.Passfile;
         static string Quote(string value) => "'" + value.Replace("\\", "\\\\").Replace("'", "\\'") + "'";
         List<string> arguments = ["-X", "-w", "-A", "-t", "-F", "\t", "-v", "ON_ERROR_STOP=1",
             "--dbname", "replication=true dbname=" + Quote(replication.Database ?? "postgres"), "-c", "IDENTIFY_SYSTEM"];

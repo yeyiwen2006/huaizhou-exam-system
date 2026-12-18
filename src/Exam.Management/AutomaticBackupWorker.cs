@@ -91,7 +91,8 @@ public sealed partial class AutomaticBackupWorker(IConfiguration configuration, 
             var resources = FileRecoveryDeploymentSelection.ResolveResources(selected, server, node, epoch)
                 ?? throw new MaintenanceDeferred("当前版本化资源目录未配置。");
             var coordinator = new PostgresBackupCoordinator(new PostgresBackupOptions(
-                Required("Backup:PostgresBinDirectory"), connection, paths.Backups, Required("Backup:RestoreStagingRoot"),
+                Required("Backup:PostgresBinDirectory"), FileRecoveryDeploymentSelection.ResolveBackupConnection(selected, server, node, epoch),
+                paths.Backups, Required("Backup:RestoreStagingRoot"),
                 resources, Required("Backup:ProtectedConfigurationDirectory"),
                 TimeSpan.FromMinutes(configuration.GetValue("Backup:ToolTimeoutMinutes", 60))), _runner, _time);
             var catalogue = Catalogue(paths.Backups);

@@ -28,6 +28,7 @@ public partial class WaitingExamPage : UserControl
     private int _arbitrationRetryCountdown;
     private bool _updateRefreshQueued;
     private bool _recovering;
+    private readonly TimeSpan _startRecoveryDelay = TimeSpan.FromMilliseconds(Random.Shared.Next(3000, 5001));
     private int _unlockRetryCountdown;
     private int _scheduleRefreshCountdown;
     private bool _refreshingSchedule;
@@ -530,7 +531,9 @@ public partial class WaitingExamPage : UserControl
             manager.CurrentPhase is ExamPackageManager.Phase.Unlocked or ExamPackageManager.Phase.Revoked or ExamPackageManager.Phase.Withdrawn ||
             manager.Participation?.BusinessState is not (ParticipationBusinessState.Waiting or ParticipationBusinessState.Answering)) return;
         var start = manager.OverriddenScheduledStart ?? _exam.ScheduledStart;
-        if (!manager.ExamStarted && (!App.Services.Clock.IsSynchronized || App.Services.Clock.UtcNow < start)) return;
+        // 先等实时开考指令，漏收时再错峰查询，避免全场在倒计时归零时同时重复准备和确认参试。
+        if (!manager.ExamStarted && (!App.Services.Clock.IsSynchronized ||
+            App.Services.Clock.UtcNow - start < _startRecoveryDelay)) return;
         if (_unlockRetryCountdown > 0) { _unlockRetryCountdown--; return; }
         _unlockRetryCountdown = 5;
         _ = RecoverUnlockAsync(runtime);
@@ -542,9 +545,16 @@ public partial class WaitingExamPage : UserControl
         RefreshState();
         try
         {
-            // 只核对已确认的参试登记；开考与解锁仍以服务器响应为准。
-            if (!await runtime.Manager.PrepareAndDownloadAsync(ct: _lifetime.Token)) return;
-            var confirmation = await runtime.Manager.ConfirmParticipationAsync(_lifetime.Token);
+            var manager = runtime.Manager;
+            if (manager.ExamStarted && await manager.UnlockAsync(_lifetime.Token))
+            {
+                await ConnectNotificationsAsync();
+                return;
+            }
+            if (manager.ExamEnded || manager.CurrentPhase is ExamPackageManager.Phase.Revoked or ExamPackageManager.Phase.Withdrawn ||
+                !await manager.PrepareAndDownloadAsync(ct: _lifetime.Token) ||
+                manager.CurrentPhase != ExamPackageManager.Phase.Downloaded) return;
+            var confirmation = await manager.ConfirmParticipationAsync(_lifetime.Token);
             if (confirmation?.IsSuccess == true) await ConnectNotificationsAsync();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }

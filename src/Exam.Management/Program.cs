@@ -147,9 +147,15 @@ public static class ManagementEntryPoint
                 new StandbyBusinessReadinessProbe(SelectedConnection() ?? "", http,
                     new UriBuilder(Required("Management:BusinessReadyEndpoint")) { Port = expected.HttpsPort, Path = "/" }.Uri,
                     serverId, nodeId, CurrentEpoch(), () => configuration["Confirmation:PeerToken"] ?? "").CheckAsync(expected, token);
-            ReadyCheckedBusinessHost ReadyHost(ServiceConfiguration expected, bool allowStandby = false) => new(process, http,
-                new Uri(Required("Management:BusinessReadyEndpoint")), serverId, nodeId, CurrentEpoch(), expectedConfiguration: expected,
-                standbyReadiness: allowStandby ? token => StandbyReady(expected, token) : null);
+            ReadyCheckedBusinessHost ReadyHost(ServiceConfiguration expected, bool allowStandby = false, bool activatingRecovery = false)
+            {
+                var epoch = CurrentEpoch();
+                var recovery = activatingRecovery || FileRecoveryDeploymentSelection.ReadConfigured(
+                    key => configuration[key], serverId, nodeId, epoch)?.ConnectionReference == "ExamRecovery";
+                return new(process, http, new Uri(Required("Management:BusinessReadyEndpoint")), serverId, nodeId, epoch,
+                    expectedConfiguration: expected, standbyReadiness: allowStandby && !recovery ? token => StandbyReady(expected, token) : null,
+                    expectRecoveryTarget: recovery);
+            }
             FileRecoveryDeploymentSwitch Deployment() => new(new FileRecoveryDeploymentSelection(Required("Recovery:SelectionPath")), CurrentEpoch(),
                 async (_, token) => (await new PostgresRecoveryStateComparison(SelectedRequired("ConnectionStrings:Exam"),
                     Required("ConnectionStrings:ExamRecovery"), CurrentEpoch()).RunAsync(await store.LoadAsync(token), token)).Passed,
@@ -206,7 +212,7 @@ public static class ManagementEntryPoint
             return new ManagementRuntime(serverId, nodeId, store, process,
                 expected => ReadyHost(expected, allowStandby: true),
                 preflight, () => backups, journal, new SystemClock(), port,
-                (expected, token) => ReadyHost(expected).ObserveReadyAsync(token),
+                (expected, token) => ReadyHost(expected).ObserveReadyEndpointAsync(token),
                 prepareRecoveryWorkingCopy: string.IsNullOrWhiteSpace(configuration["Recovery:WorkingRoot"]) ? null :
                     async (request, token) =>
                     {
@@ -248,7 +254,8 @@ public static class ManagementEntryPoint
                     async (operation, token) =>
                     {
                         var expected = await store.LoadAsync(token);
-                        return await new RecoveryActivationRunner(process, () => ReadyHost(expected), Deployment(), journal).ActivateAsync(operation, token);
+                        return await new RecoveryActivationRunner(process, () => ReadyHost(expected, activatingRecovery: true), Deployment(), journal)
+                            .ActivateAsync(operation, token);
                     },
                 observeRecoveryActivation: async (operation, token) =>
                 {
@@ -280,7 +287,7 @@ public static class ManagementEntryPoint
                     if (!checks.Any(c => c.Name == "recovery-target" && c.Passed && c.BlocksWrites) ||
                         checks.Any(c => !c.Passed && c.BlocksWrites) ||
                         replay is not null && !(await replay.VerifyReplayedAsync(working, request, Required("ConnectionStrings:ExamRecovery"), token)).Passed ||
-                        !await ReadyHost(expected).ObserveReadyAsync(token) ||
+                        !await ReadyHost(expected, activatingRecovery: true).ObserveReadyAsync(token) ||
                         process.Status != BusinessServiceStatus.Running || !selected.IsSelected(operation)) return null;
                     return operation with { Phase = ManagementOperationPhase.Completed, RecoveryActivation = RecoveryActivationPhase.BusinessReady,
                         Restore = operation.Restore with { BusinessReady = true }, Error = null };

@@ -688,10 +688,10 @@ public sealed class PostgresBackupCoordinator(
         {
             values["PGPASSWORD"] = connection.Password;
         }
-        if (!string.IsNullOrWhiteSpace(connection.RootCertificate))
-        {
-            values["PGSSLROOTCERT"] = connection.RootCertificate;
-        }
+        if (!string.IsNullOrWhiteSpace(connection.Passfile)) values["PGPASSFILE"] = connection.Passfile;
+        if (!string.IsNullOrWhiteSpace(connection.RootCertificate)) values["PGSSLROOTCERT"] = connection.RootCertificate;
+        if (!string.IsNullOrWhiteSpace(connection.SslCertificate)) values["PGSSLCERT"] = connection.SslCertificate;
+        if (!string.IsNullOrWhiteSpace(connection.SslKey)) values["PGSSLKEY"] = connection.SslKey;
 
         return values;
     }

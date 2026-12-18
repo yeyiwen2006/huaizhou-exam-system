@@ -117,7 +117,7 @@ public sealed class MainViewModel : BindableBase, IDisposable
         SelectImport(exam);
         GradingRevision.ExamId = exam.ExamId;
         Reports.ExamId = exam.ExamId;
-        Reports.ExamName = exam.Name;
+        Monitoring.ExamName = Reports.ExamName = exam.Name;
         SelectedPage = SettingsPage;
         Exam.OpenCommand(exam.ExamId).Execute(null);
     }
@@ -130,7 +130,7 @@ public sealed class MainViewModel : BindableBase, IDisposable
         SelectImport(null);
         GradingRevision.ExamId = string.Empty;
         Reports.ExamId = string.Empty;
-        Reports.ExamName = string.Empty;
+        Monitoring.ExamName = Reports.ExamName = string.Empty;
         SetCreating(true);
         Exam.ResetForNew();
         SelectedPage = SettingsPage;
@@ -145,7 +145,7 @@ public sealed class MainViewModel : BindableBase, IDisposable
         Exam.InvalidateForArchiveReplacement();
         Roster.Reset(); Monitoring.ExamId = string.Empty;
         SelectImport(null); GradingRevision.ExamId = string.Empty;
-        Reports.ExamId = string.Empty; Reports.ExamName = string.Empty;
+        Reports.ExamId = string.Empty; Monitoring.ExamName = Reports.ExamName = string.Empty;
         SelectedPage = HomePage;
     }
 
@@ -159,7 +159,7 @@ public sealed class MainViewModel : BindableBase, IDisposable
         SelectImport(detail.Summary);
         GradingRevision.ExamId = detail.Summary.ExamId;
         Reports.ExamId = detail.Summary.ExamId;
-        Reports.ExamName = detail.Summary.Name;
+        Monitoring.ExamName = Reports.ExamName = detail.Summary.Name;
         if (Home.RefreshCommand.CanExecute(null)) Home.RefreshCommand.Execute(null);
     }
 
@@ -175,7 +175,7 @@ public sealed class MainViewModel : BindableBase, IDisposable
         // 否则会拿上一台服务器的旧考试继续轮询并弹出无关的收齐提醒。
         Monitoring.ExamId = string.Empty;
         Reports.ExamId = string.Empty;
-        Reports.ExamName = string.Empty;
+        Monitoring.ExamName = Reports.ExamName = string.Empty;
         SelectedPage = HomePage;
     }
 

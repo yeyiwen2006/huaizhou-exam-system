@@ -156,6 +156,6 @@ public static class MonitorEventLines
     };
 
     public static string Describe(CollectionCompletedNotification item) =>
-        $"本场考试全部答卷已成功回收：{item.ParticipantCount} 名实际参试考生（名单版本 {item.RosterVersion}，" +
+        $"本场考试全部答卷已成功回收：{item.ParticipantCount} 名实际参加考试的考生（名单版本 {item.RosterVersion}，" +
         $"{item.CompletedAt.ToOffset(TimeSpan.FromHours(8)):yyyy-MM-dd HH:mm:ss}）。";
 }

@@ -6,9 +6,50 @@ using Exam.Server.Diagnostics;
 
 namespace Exam.Server.Capacity;
 
+// Count retained buffers by identity: many students can read the same encrypted paper.
+internal sealed class ResponseBudget
+{
+    private readonly Dictionary<ReadOnlyMemory<byte>, int> _sending = new();
+    private int _transferCount;
+    private long _transferBytes;
+
+    internal bool TryBeginTransfer(ReadOnlyMemory<byte> buffer)
+    {
+        lock (_sending)
+        {
+            if (_transferCount >= 300) return false;
+            if (!_sending.TryGetValue(buffer, out var count))
+            {
+                if (_transferBytes + buffer.Length > 128L * 1024 * 1024) return false;
+                _transferBytes += buffer.Length;
+            }
+            _sending[buffer] = count + 1;
+            _transferCount++;
+            return true;
+        }
+    }
+
+    internal void EndTransfer(ReadOnlyMemory<byte> buffer)
+    {
+        lock (_sending)
+        {
+            if (--_sending[buffer] == 0)
+            {
+                _sending.Remove(buffer);
+                _transferBytes -= buffer.Length;
+            }
+            _transferCount--;
+        }
+    }
+
+}
+
 public sealed class RequestAdmissionControl : IDisposable
 {
     private readonly Dictionary<RequestWorkload, ConcurrencyLimiter> _limiters;
+    internal ResponseBudget Packages { get; } = new();
+    internal ResponseBudget Submissions { get; } = new();
+
     public RequestAdmissionControl(RequestCapacityOptions options)
     {
         ConcurrencyLimiter Create(int permits) => new(new ConcurrencyLimiterOptions
@@ -29,6 +70,32 @@ public sealed class RequestAdmissionControl : IDisposable
 
 public sealed class RequestAdmissionMiddleware(RequestDelegate next)
 {
+    private sealed class RequestPermit(RequestWorkload workload, ResponseBudget budget, RateLimitLease lease, ExamRuntimeMetrics metrics)
+    {
+        private ReadOnlyMemory<byte>? _transfer;
+
+        public void BeginTransfer(ReadOnlyMemory<byte> buffer)
+        {
+            if (_transfer.HasValue || !budget.TryBeginTransfer(buffer)) return;
+            _transfer = buffer;
+            metrics.Active(workload, -1);
+            lease.Dispose();
+        }
+
+        public void Finish()
+        {
+            if (_transfer is { } buffer) budget.EndTransfer(buffer);
+            else
+            {
+                metrics.Active(workload, -1);
+                lease.Dispose();
+            }
+        }
+    }
+
+    public static void BeginResponseTransfer(HttpContext context, ReadOnlyMemory<byte> buffer) =>
+        context.Features.Get<RequestPermit>()?.BeginTransfer(buffer);
+
     public async Task InvokeAsync(HttpContext context, RequestAdmissionControl admission, RequestCapacityOptions options,
         ExamRuntimeMetrics metrics, ServerNodeEnvelope server)
     {
@@ -46,7 +113,7 @@ public sealed class RequestAdmissionMiddleware(RequestDelegate next)
             try
             {
                 using var timeout = CancellationTokenSource.CreateLinkedTokenSource(context.RequestAborted);
-                timeout.CancelAfter(options.QueueTimeoutMilliseconds);
+                timeout.CancelAfter(options.QueueTimeoutFor(context.Request));
                 lease = await admission.AcquireAsync(workload, timeout.Token);
             }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)
@@ -69,22 +136,27 @@ public sealed class RequestAdmissionMiddleware(RequestDelegate next)
                 await RejectAsync(context, metrics, server, workload, rejectionReason!);
                 return;
             }
-            using (lease)
+            if (!lease.IsAcquired)
             {
-                if (!lease.IsAcquired)
-                {
-                    outcome = "rejected";
-                    await RejectAsync(context, metrics, server, workload, "queue_full");
-                    return;
-                }
-                metrics.Active(workload, 1);
-                try
-                {
-                    await next(context);
-                    outcome = context.RequestAborted.IsCancellationRequested ? "cancelled" :
-                        context.Response.StatusCode < 400 ? "success" : "failure";
-                }
-                finally { metrics.Active(workload, -1); }
+                lease.Dispose();
+                outcome = "rejected";
+                await RejectAsync(context, metrics, server, workload, "queue_full");
+                return;
+            }
+            metrics.Active(workload, 1);
+            var budget = workload == RequestWorkload.Resource ? admission.Packages : admission.Submissions;
+            var permit = new RequestPermit(workload, budget, lease, metrics);
+            context.Features.Set(permit);
+            try
+            {
+                await next(context);
+                outcome = context.RequestAborted.IsCancellationRequested ? "cancelled" :
+                    context.Response.StatusCode < 400 ? "success" : "failure";
+            }
+            finally
+            {
+                context.Features.Set<RequestPermit>(null);
+                permit.Finish();
             }
         }
         catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested)

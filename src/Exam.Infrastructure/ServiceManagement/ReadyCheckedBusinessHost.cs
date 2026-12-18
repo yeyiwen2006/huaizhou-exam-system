@@ -23,6 +23,7 @@ public sealed class ReadyCheckedBusinessHost : IManagedBusinessHost
     private readonly TimeSpan _pollInterval;
     private readonly ServiceConfiguration? _expectedConfiguration;
     private readonly Func<CancellationToken, Task<bool>>? _standbyReadiness;
+    private readonly bool? _expectRecoveryTarget;
     private volatile bool _ready;
 
     public ReadyCheckedBusinessHost(
@@ -35,7 +36,8 @@ public sealed class ReadyCheckedBusinessHost : IManagedBusinessHost
         TimeSpan? timeout = null,
         TimeSpan? pollInterval = null,
         ServiceConfiguration? expectedConfiguration = null,
-        Func<CancellationToken, Task<bool>>? standbyReadiness = null)
+        Func<CancellationToken, Task<bool>>? standbyReadiness = null,
+        bool? expectRecoveryTarget = null)
     {
         _processHost = processHost ?? throw new ArgumentNullException(nameof(processHost));
         _httpClient = httpClient ?? throw new ArgumentNullException(nameof(httpClient));
@@ -57,6 +59,7 @@ public sealed class ReadyCheckedBusinessHost : IManagedBusinessHost
             throw new ArgumentException("期望业务配置必须绑定同一节点且包含有效端口与版本。", nameof(expectedConfiguration));
         _expectedConfiguration = expectedConfiguration;
         _standbyReadiness = standbyReadiness;
+        _expectRecoveryTarget = expectRecoveryTarget;
         // Preserve the deployment's certificate DNS name; the managed port follows the saved configuration.
         _readyEndpoint = expectedConfiguration is null ? readyEndpoint :
             new UriBuilder(readyEndpoint) { Port = expectedConfiguration.HttpsPort }.Uri;
@@ -138,9 +141,13 @@ public sealed class ReadyCheckedBusinessHost : IManagedBusinessHost
     public async Task<bool> ObserveReadyAsync(CancellationToken cancellationToken)
     {
         if (_processHost.Status != BusinessServiceStatus.Running) return false;
-        var ready = await CheckReadyAsync(cancellationToken, failOnConnectionError: true);
+        var ready = await ObserveReadyEndpointAsync(cancellationToken);
         return ready && _processHost.Status == BusinessServiceStatus.Running;
     }
+
+    // Management already reads the process state before and after this HTTPS observation.
+    public Task<bool> ObserveReadyEndpointAsync(CancellationToken cancellationToken) =>
+        CheckReadyAsync(cancellationToken, failOnConnectionError: true);
 
     private async Task<bool> CheckReadyAsync(CancellationToken cancellationToken, bool failOnConnectionError = false)
     {
@@ -166,6 +173,14 @@ public sealed class ReadyCheckedBusinessHost : IManagedBusinessHost
             {
                 throw new InvalidOperationException("业务就绪响应身份或状态不匹配。");
             }
+
+            // Older hosts can attest only to normal startup. A restored database requires
+            // positive evidence from the business process, even if the original is also ready.
+            if (_expectRecoveryTarget is { } expectedRecovery &&
+                (root.TryGetProperty("recoveryTargetVerified", out var recovery)
+                    ? recovery.ValueKind != (expectedRecovery ? JsonValueKind.True : JsonValueKind.False)
+                    : expectedRecovery))
+                throw new InvalidOperationException("业务服务实际使用的数据库与恢复选择不一致，请核对两端的恢复配置和程序版本。");
 
             if (_expectedConfiguration is not null)
             {

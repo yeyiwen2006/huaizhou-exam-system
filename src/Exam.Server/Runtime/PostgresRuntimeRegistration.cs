@@ -214,7 +214,7 @@ public static class PostgresRuntimeRegistration
         {
             var backupOptions = new PostgresBackupOptions(
                 Required(configuration, "Backup:PostgresBinDirectory"),
-                connectionString,
+                FileRecoveryDeploymentSelection.ResolveBackupConnection(key => configuration[key], identity.ServerId, identity.NodeId, identity.ServerEpoch),
                 Required(configuration, "Backup:AllowedBackupRoot"),
                 Required(configuration, "Backup:RestoreStagingRoot"),
                 FileRecoveryDeploymentSelection.ResolveResources(key => configuration[key], identity.ServerId, identity.NodeId, identity.ServerEpoch)

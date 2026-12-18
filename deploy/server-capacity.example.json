@@ -19,6 +19,7 @@
     "ResourcePermits": 4,
     "QueueLimit": 300,
     "QueueTimeoutMilliseconds": 5000,
+    "StudentPeakQueueTimeoutMilliseconds": 20000,
     "TransportConnectionLimit": 2048
   }
 }

@@ -2,6 +2,7 @@ using System.IO;
 using System.IO.Compression;
 using System.Text.RegularExpressions;
 using ClosedXML.Excel;
+using Exam.Contracts.Administration;
 
 namespace Exam.Admin.Services;
 
@@ -13,6 +14,46 @@ public sealed partial class RosterWorkbookService
     public const string NameHeader = "姓名";
     public const string ClassHeader = "班级";
     public const string AdmissionHeader = "准考证号";
+
+    public static void WriteAttendance(Stream output, MonitoringSnapshot snapshot)
+    {
+        using var workbook = new XLWorkbook();
+        var sheet = workbook.AddWorksheet("实际参加考试名单");
+        string[] headers = ["序号", NameHeader, ClassHeader, AdmissionHeader, "试场", "客户端编号"];
+        for (var column = 1; column <= headers.Length; column++)
+            sheet.Cell(1, column).Value = headers[column - 1];
+
+        sheet.Column(1).Width = 10;
+        sheet.Columns(2, 6).Width = 20;
+        sheet.Column(4).Width = 28;
+        sheet.Columns(2, 6).Style.NumberFormat.Format = "@";
+        var header = sheet.Range(1, 1, 1, headers.Length);
+        header.Style.Fill.BackgroundColor = XLColor.FromHtml("#235487");
+        header.Style.Font.FontColor = XLColor.White;
+        header.Style.Font.Bold = true;
+        sheet.Row(1).Height = 23;
+        sheet.SheetView.FreezeRows(1);
+
+        // 监控页还显示已退出、待裁决的设备冲突，实际参加考试名单只取 Participants。
+        var row = 1;
+        foreach (var participant in snapshot.Participants)
+        {
+            row++;
+            sheet.Cell(row, 1).Value = row - 1;
+            sheet.Cell(row, 2).Value = participant.Name;
+            sheet.Cell(row, 3).Value = participant.ClassText;
+            sheet.Cell(row, 4).Value = participant.AdmissionNo;
+            sheet.Cell(row, 5).Value = participant.RoomGroupName;
+            sheet.Cell(row, 6).Value = participant.ClientNumber;
+            if (row % 2 == 0)
+                sheet.Range(row, 1, row, headers.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#EDF4FB");
+        }
+        var table = sheet.Range(1, 1, row, headers.Length);
+        table.Style.Alignment.Vertical = XLAlignmentVerticalValues.Center;
+        table.Style.Alignment.Horizontal = XLAlignmentHorizontalValues.Center;
+        if (row > 1) table.SetAutoFilter();
+        workbook.SaveAs(output);
+    }
 
     public void CreateTemplate(string path)
     {

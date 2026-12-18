@@ -379,7 +379,7 @@ public sealed class SubmissionSyncService(
                  payload.EntryVersion != context.EntryVersion || payload.AuthorizationVersion != context.AuthorizationVersion);
             if (bindingChanged)
             {
-                await FinishReviewAsync("参试授权已变化，原设备的复核记录保留在本机。");
+                await FinishReviewAsync("参加考试的授权已变化，原设备的复核记录保留在本机。");
                 continue;
             }
             var request = new Exam.Contracts.Versioning.ConfirmPaperReviewRequest(
@@ -458,7 +458,13 @@ public sealed class SubmissionSyncService(
         var request = new SyncProgressRequest(snapshot.RequestId, snapshot.ExamId, snapshot.CandidateId,
             snapshot.ParticipationId!, snapshot.EntryVersion, snapshot.DeviceId!, snapshot.AuthorizationVersion,
             snapshot.AnswerVersion, snapshot.PaperVersion, snapshot.Answers, snapshot.CurrentQuestionId);
-        var response = await api.SyncProgressAsync(request, ct).ConfigureAwait(false);
+        // 固定答卷落盘后只取消旧进度请求，立即让出串行写入位置给原交卷请求。
+        using var progress = CancellationTokenSource.CreateLinkedTokenSource(ct, runtime.ProgressLifetime);
+        ApiEnvelope<PersistedProgress> response;
+        try { response = await api.SyncProgressAsync(request, progress.Token).ConfigureAwait(false); }
+        catch (OperationCanceledException) when (runtime.HasFixedSubmission && !ct.IsCancellationRequested)
+        { return TimeSpan.Zero; }
+        if (runtime.HasFixedSubmission) return TimeSpan.Zero;
         if (response is { IsSuccess: true, Result: { } saved })
         {
             if (saved.ExamId != request.ExamId || saved.CandidateId != request.CandidateId ||
@@ -533,7 +539,7 @@ public sealed class SubmissionSyncService(
             return await BlockAsync("服务器已撤销当前设备授权，已停止作答和自动上传；原答卷保留，请联系考务人员。");
         }
         if (!progress && error?.Code == ErrorCodes.NotFound)
-            return ScheduleRetry("服务器暂未找到原参试或回执，原固定答卷已保留；请联系考务人员，恢复后将继续补交");
+            return ScheduleRetry("服务器暂未找到原参加考试记录或回执，原固定答卷已保留。请联系考务人员，恢复后将继续补交");
         if (error is not null && !error.Retryable && error.Code != ErrorCodes.ServiceRecovering)
             return await BlockAsync($"{context}（{error.Message}）；原记录保留，请联系考务人员。",
                 allowFixed: progress && error.Code is (ErrorCodes.VersionConflict or ErrorCodes.AlreadySubmitted or ErrorCodes.NotFound));

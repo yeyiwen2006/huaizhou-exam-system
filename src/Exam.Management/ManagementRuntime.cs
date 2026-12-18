@@ -178,7 +178,8 @@ public sealed class ManagementRuntime(
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception) { checks = [new("service-configuration", false, "业务配置缺失、损坏或与管理节点不一致。", true)]; }
         var readiness = BusinessReadiness.Unknown;
-        if (checkReadinessOnStatus && configuration is not null && process.Status == BusinessServiceStatus.Running && observeBusinessReady is not null)
+        var processStatus = process.Status;
+        if (checkReadinessOnStatus && configuration is not null && processStatus == BusinessServiceStatus.Running && observeBusinessReady is not null)
         {
             try
             {
@@ -188,8 +189,14 @@ public sealed class ManagementRuntime(
             }
             catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
             catch (Exception) { readiness = BusinessReadiness.Unknown; }
+            processStatus = process.Status;
+            if (processStatus != BusinessServiceStatus.Running)
+            {
+                readiness = BusinessReadiness.Unknown;
+                checks = [];
+            }
         }
-        return new(process.Status, readiness, configuration, checks)
+        return new(processStatus, readiness, configuration, checks)
         {
             AutomaticBackup = ReadAutomaticBackupStatus is null ? null : await ReadAutomaticBackupStatus(cancellationToken)
         };

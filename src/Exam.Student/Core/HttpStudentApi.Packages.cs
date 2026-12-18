@@ -108,6 +108,8 @@ public sealed partial class HttpStudentApi : IExamPackageApi
             generation = _connectionGeneration;
         }
         if (epochChanged) TrustedEndpointChanged?.Invoke(this, EventArgs.Empty);
+        // 五分钟限制用于排队。已经开始传输的题包按每次读取的空闲时间判断，避免慢链路在临近完成时中断。
+        deadline.CancelAfter(Timeout.InfiniteTimeSpan);
         await using var content = await response.Content.ReadAsStreamAsync(deadline.Token);
         var buffer = new byte[64 * 1024];
         long total = 0;

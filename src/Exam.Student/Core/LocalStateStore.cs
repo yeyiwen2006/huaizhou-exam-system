@@ -609,7 +609,7 @@ public sealed class SqliteLocalStateStore : ILocalStateStore, ISubmissionReceipt
             ValidateSnapshot(key, state, snapshot);
             Require(previous.ParticipationId == state.ParticipationId && previous.EntryVersion == state.EntryVersion &&
                 previous.DeviceId == state.DeviceId && previous.AuthorizationVersion < state.AuthorizationVersion &&
-                previous.AnswerVersion < state.AnswerVersion, "设备裁决恢复必须接续同一参试的新授权和答案版本。");
+                previous.AnswerVersion < state.AnswerVersion, "设备裁决后恢复时，必须沿用同一条参加考试记录的新授权和答案版本。");
         }
         catch (Exception ex) when (IsStoreError(ex))
         {
