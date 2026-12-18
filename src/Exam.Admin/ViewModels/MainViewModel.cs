@@ -75,6 +75,7 @@ public sealed class MainViewModel : BindableBase, IDisposable
         set
         {
             if (!SetProperty(ref _selectedPage, value)) return;
+            if (value != SettingsPage) Exam.CancelPendingReload();
             OnPropertyChanged(nameof(ShowCurrentExamBar));
             if (value is HomePage or HiddenExamsPage && Home.RefreshCommand.CanExecute(null))
                 Home.RefreshCommand.Execute(null);

@@ -28,6 +28,7 @@ public sealed partial class ExamConfigurationViewModel
     private string _loadedEndText = string.Empty;
     private AsyncRelayCommand? _saveCommand;
     private AsyncRelayCommand? _reloadCommand;
+    private bool _reloadPending;
     private bool _catalogReady;
     private bool _catalogBusy;
     private string? _requestedExamId;
@@ -35,9 +36,46 @@ public sealed partial class ExamConfigurationViewModel
     public bool CanSave => _api.IsConfigured && _catalogReady && !_catalogBusy;
     public bool CanEditTime => _catalogReady && !_catalogBusy;
     public bool IsLoading => _catalogBusy;
+    public Func<Task<bool>> ConfirmReloadAsync { get; set; } = () => Task.FromResult(false);
     public AsyncRelayCommand ReloadCommand => _reloadCommand ??= new(
-        () => OpenAsync(_requestedExamId!),
+        ReloadAsync,
         () => _api.IsConfigured && !_catalogBusy && !string.IsNullOrEmpty(_requestedExamId));
+
+    internal void CancelPendingReload() => _reloadPending = false;
+
+    // 切换考试仍由 OpenAsync 先清空旧身份。手动重读同一场考试时保留编辑内容，直到拿到有效回执。
+    private async Task ReloadAsync()
+    {
+        var examId = _requestedExamId!;
+        var context = _contextVersion;
+        if (!await ConfirmReloadAsync() || context != _contextVersion || _catalogBusy) return;
+        _reloadPending = true;
+        _catalogBusy = true;
+        NotifyCatalog();
+        Status = "正在读取考试设置…";
+        try
+        {
+            var detail = await _api.GetExamDetailAsync(examId);
+            if (context != _contextVersion || !_reloadPending) return;
+            Apply(detail);
+            Status = "已从服务器重新读取考试设置。";
+        }
+        catch (Exception error)
+        {
+            if (context == _contextVersion && _reloadPending)
+                Status = $"读取失败，本页内容已保留。{FriendlyErrors.Describe(error)}";
+        }
+        finally
+        {
+            if (context == _contextVersion)
+            {
+                if (!_reloadPending) Status = "已取消重新读取，本页内容已保留。";
+                _reloadPending = false;
+                _catalogBusy = false;
+                NotifyCatalog();
+            }
+        }
+    }
 
     private void ClearLoadedExam()
     {

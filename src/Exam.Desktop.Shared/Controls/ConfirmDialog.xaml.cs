@@ -25,7 +25,8 @@ public partial class ConfirmDialog : Window
         object body,
         string confirmText = "确定",
         string? cancelText = "取消",
-        bool isDanger = false)
+        bool isDanger = false,
+        bool defaultToCancel = false)
     {
         var dialog = new ConfirmDialog
         {
@@ -44,6 +45,12 @@ public partial class ConfirmDialog : Window
             : body;
         dialog.ConfirmButton.Content = confirmText;
         dialog.CancelButton.Content = cancelText;
+        if (defaultToCancel && !string.IsNullOrWhiteSpace(cancelText))
+        {
+            dialog.CancelButton.IsCancel = true;
+            dialog.CancelButton.IsDefault = true;
+            System.Windows.Input.FocusManager.SetFocusedElement(dialog, dialog.CancelButton);
+        }
         if (string.IsNullOrWhiteSpace(cancelText))
         {
             dialog.CancelButton.Visibility = Visibility.Collapsed;

@@ -30,6 +30,10 @@ public partial class MainWindow : Window
         { Source = new Uri("pack://application:,,,/Exam.Desktop.Shared;component/Themes/Theme.xaml") });
         InitializeComponent();
         _viewModel.Monitoring.CollectionCompleted += OnCollectionCompleted;
+        _viewModel.Exam.ConfirmReloadAsync = () =>
+            Exam.Desktop.Shared.Controls.ConfirmDialog.ShowAsync(this, "确认重新读取考试设置",
+                "从服务器读取成功后，将覆盖本页未保存的修改。是否重新读取？",
+                confirmText: "重新读取", cancelText: "取消", isDanger: true, defaultToCancel: true);
         _viewModel.ConfirmImportPublicationAsync = message =>
             Exam.Desktop.Shared.Controls.ConfirmDialog.ShowAsync(this, "确认正式发布试卷", message,
                 confirmText: "确认发布", cancelText: "取消", isDanger: true);
