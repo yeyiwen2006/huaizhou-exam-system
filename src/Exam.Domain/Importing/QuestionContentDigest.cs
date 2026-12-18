@@ -60,7 +60,7 @@ public static class QuestionContentDigest
         {
             if (!questions.TryGetValue(question.QuestionId, out var manifestQuestion))
             {
-                throw new InvalidDataException($"清单缺少题目的源文件声明：{question.QuestionId}");
+                throw new InvalidDataException($"清单缺少第 {question.QuestionNo} 题的源文件声明。");
             }
 
             digests[question.QuestionId] = ComputeOne(question, manifestQuestion, materials);

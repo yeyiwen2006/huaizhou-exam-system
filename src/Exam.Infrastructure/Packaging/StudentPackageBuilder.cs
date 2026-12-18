@@ -209,8 +209,10 @@ public sealed class StudentPackageBuilder(PackageEncryptionService encryption)
                         question.Options.Count != optionIds.Count ||
                         question.Options.Any(option => !optionIds.Contains(option.OptionId)))
                     {
+                        var number = structure.Questions.FirstOrDefault(q => q.QuestionId == question.QuestionId)?.QuestionNo;
                         issues.Add(new(StudentPackageIssueCode.OptionRegionInvalid,
-                            $"选项坐标与清单题目 {question.QuestionId} 的选项不一致。", OptionRegionArtifact.FileName));
+                            number is > 0 ? $"第 {number} 题的选项坐标与清单不一致。" : "选项坐标中有未匹配到清单的题目。",
+                            OptionRegionArtifact.FileName));
                         return;
                     }
 

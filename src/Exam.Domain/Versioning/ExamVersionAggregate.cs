@@ -160,7 +160,7 @@ public sealed class ExamVersionAggregate
                 Array.AsReadOnly(changedQuestionIds),
                 request.Now,
                 request.Operator,
-                request.Reason);
+                request.Reason ?? string.Empty);
 
             foreach (var participant in _participants.Values)
             {
@@ -493,7 +493,8 @@ public sealed class ExamVersionAggregate
     {
         RequireIdentifier(request.ArtifactId, nameof(request.ArtifactId));
         RequireIdentifier(request.Operator, nameof(request.Operator));
-        RequireIdentifier(request.Reason, nameof(request.Reason));
+        if (request.ExpectedVersion == 0)
+            RequireIdentifier(request.Reason, nameof(request.Reason));
         if (!request.Validation.IsReady)
         {
             throw new VersioningRuleException(

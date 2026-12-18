@@ -27,13 +27,15 @@ public sealed partial class PostgresExamVersioningService
         PaperMaterialsRow? materialsToPersist = null)
     {
         ArgumentNullException.ThrowIfNull(request);
+        if (request.ExpectedPaperVersion > 0 && string.IsNullOrWhiteSpace(request.Reason))
+            request = request with { Reason = string.Empty };
         if (string.IsNullOrWhiteSpace(request.RequestId) || request.RequestId.Length>128 ||
             string.IsNullOrWhiteSpace(request.ExamId) || string.IsNullOrWhiteSpace(request.ArtifactId) ||
-            string.IsNullOrWhiteSpace(request.Operator) || string.IsNullOrWhiteSpace(request.Reason) ||
+            string.IsNullOrWhiteSpace(request.Operator) ||
             request.ExpectedPaperVersion<0 || request.ExpectedGradingVersion<0 ||
             request.ChangedQuestionIds is null || request.PackageContentSha256?.Length!=64 ||
             !request.PackageContentSha256.All(Uri.IsHexDigit))
-            return VersioningResult<ExamVersionSnapshot>.Failure(VersioningErrorCode.InvalidRequest,"发布缺少有效的身份、版本、材料或操作原因。");
+            return VersioningResult<ExamVersionSnapshot>.Failure(VersioningErrorCode.InvalidRequest,"发布缺少有效的身份、版本或材料。");
         ImportedGradingRules rules;
         try { rules=ImportedGradingRules.Create(request.ManifestJson,request.AnswerKeyJson); }
         catch(ArgumentException) { return VersioningResult<ExamVersionSnapshot>.Failure(VersioningErrorCode.InvalidRequest,"清单、完整参考答案或满分校验未通过，未发布任何版本。"); }

@@ -56,6 +56,17 @@ public static class OperatorAccountEndpoints
                 return await accounts.ListAsync(cancellationToken);
             })).WithMetadata(new ReadOnlyObservation());
 
+        group.MapGet("/approvals/unread", async ([FromServices] PostgresOperatorAccounts accounts, HttpContext context,
+                IConfiguration configuration, CancellationToken cancellationToken) =>
+            await ApiEndpointResults.ExecuteRuleAsync(context, configuration, context.TraceIdentifier,
+                () => accounts.CountUnreadAsync(ExamApiAccessMiddleware.RequireAuthenticatedOperator(context), cancellationToken)))
+            .WithMetadata(new ReadOnlyObservation());
+
+        group.MapPut("/approvals/read", async (ReadOperatorApprovalsRequest request, [FromServices] PostgresOperatorAccounts accounts,
+                HttpContext context, IConfiguration configuration, CancellationToken cancellationToken) =>
+            await ApiEndpointResults.ExecuteRuleAsync(context, configuration, context.TraceIdentifier,
+                () => accounts.MarkReadAsync(request, ExamApiAccessMiddleware.RequireAuthenticatedOperator(context), cancellationToken)));
+
         group.MapPut("/status", async (SetOperatorStatusRequest request, [FromServices] PostgresOperatorAccounts accounts,
                 HttpContext context, IConfiguration configuration, CancellationToken cancellationToken) =>
             await ApiEndpointResults.ExecuteRuleAsync(context, configuration, context.TraceIdentifier,

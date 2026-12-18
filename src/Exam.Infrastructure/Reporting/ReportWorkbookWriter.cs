@@ -8,26 +8,37 @@ namespace Exam.Infrastructure.Reporting;
 /// <summary>Writes the five G report projections without recalculating scores or ranks.</summary>
 public sealed class ReportWorkbookWriter
 {
-    public byte[] Write(ReportCalculationResult report)
+    public byte[] Write(ReportCalculationResult report, ReportSheet? selection = null, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(report);
+        cancellationToken.ThrowIfCancellationRequested();
         ReportResultShapeValidator.Validate(report);
         using var workbook = new XLWorkbook();
         workbook.Properties.Author = string.Empty;
         workbook.Properties.LastModifiedBy = string.Empty;
         var names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-        WriteStudentTotals(workbook.AddWorksheet(SheetName("学生成绩", names)), report);
+        // 按表的类型和科目标识选择，名称截断或重名不影响导出内容。
+        void Add(ReportTableKind kind, string? subjectId, string title, Action<IXLWorksheet> write)
+        {
+            if (selection is not null && (selection.Kind != kind || selection.SubjectId != subjectId)) return;
+            cancellationToken.ThrowIfCancellationRequested();
+            write(workbook.AddWorksheet(SheetName(title, names)));
+        }
+
+        Add(ReportTableKind.StudentTotals, null, "学生成绩", sheet => WriteStudentTotals(sheet, report));
         foreach (var subject in report.Subjects)
         {
-            WriteSubjectScores(workbook.AddWorksheet(SheetName(subject.Subject.DisplayName + "-成绩", names)),
-                subject);
-            WriteSubjectAnswers(workbook.AddWorksheet(SheetName(subject.Subject.DisplayName + "-答案", names)),
-                subject);
-            WriteQuestionScores(workbook.AddWorksheet(SheetName(subject.Subject.DisplayName + "-小题得分", names)),
-                subject);
+            var id = subject.Subject.SubjectId;
+            var name = subject.Subject.DisplayName;
+            Add(ReportTableKind.SubjectScores, id, name + "-成绩", sheet => WriteSubjectScores(sheet, subject));
+            Add(ReportTableKind.SubjectAnswers, id, name + "-答案", sheet => WriteSubjectAnswers(sheet, subject));
+            Add(ReportTableKind.QuestionScores, id, name + "-小题得分", sheet => WriteQuestionScores(sheet, subject));
         }
-        WriteClassAverages(workbook.AddWorksheet(SheetName("班级平均分", names)), report);
+        Add(ReportTableKind.ClassAverages, null, "班级平均分", sheet => WriteClassAverages(sheet, report));
+        if (selection is not null && workbook.Worksheets.Count != 1)
+            throw new ArgumentException("找不到所选成绩表，请刷新报表。", nameof(selection));
+        cancellationToken.ThrowIfCancellationRequested();
         using var stream = new MemoryStream();
         workbook.SaveAs(stream);
         return stream.ToArray();

@@ -172,7 +172,7 @@ public sealed partial class PreparedExamImport
             var state = JsonSerializer.Deserialize<SavedPreview>(await ExamImportWorkspace.ReadUtf8Async(
                 Path.Combine(workspace.Root, "preview.json"), ct), json) ?? throw new InvalidDataException("预览记录无效。");
             if (state.FormatVersion != 2 || state.Expected is null || string.IsNullOrWhiteSpace(state.ServerId) ||
-                string.IsNullOrWhiteSpace(state.Reason) || state.DeclaredChangedQuestions is not { Count: > 0 } ||
+                state.Reason is null || state.DeclaredChangedQuestions is not { Count: > 0 } ||
                 state.Compiled is null || state.Questions is null || state.Hashes is not { Count: > 0 and <= 4096 } ||
                 state.ResourceId is null || !state.ResourceId.StartsWith("c05-", StringComparison.Ordinal) ||
                 !Guid.TryParseExact(state.ResourceId[4..], "N", out _) || !Guid.TryParseExact(state.RequestId, "N", out _))

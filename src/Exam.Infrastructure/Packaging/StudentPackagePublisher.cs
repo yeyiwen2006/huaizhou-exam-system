@@ -70,7 +70,7 @@ public sealed class StudentPackagePublisher(PackageEncryptionService encryption)
                 if (result is null || !result.Succeeded || result.TimedOut || result.ExitCode != 0 ||
                     result.Issues is null || result.Issues.Count > 0 || string.IsNullOrWhiteSpace(result.OutputPdfPath))
                     return Failed(manifest, request, StudentPackageIssueCode.OptionRegionInvalid,
-                        $"题目 {question.QuestionId} 缺少本次成功编译结果，不发布学生包。");
+                        $"第 {question.QuestionNo} 题缺少本次成功编译结果，不发布学生包。");
                 if (!Path.IsPathFullyQualified(result.OutputPdfPath))
                     return Failed(manifest, request, StudentPackageIssueCode.PathEscaped,
                         "逐题 PDF 必须使用编译目录内的绝对路径。");
@@ -95,7 +95,8 @@ public sealed class StudentPackagePublisher(PackageEncryptionService encryption)
             if (!extraction.Succeeded)
                 return new(false, new StudentPackagePlan(manifest.ExamId, request.PaperVersion, [], []), null, null,
                     extraction.Issues.Select(issue => new StudentPackageIssue(StudentPackageIssueCode.OptionRegionInvalid,
-                        $"题目 {issue.QuestionId} 选项 {issue.OptionId} 页 {issue.PageIndex}: {issue.Message}",
+                        OptionRegionExtractor.DescribeIssue(issue,
+                            structure.Questions.FirstOrDefault(q => q.QuestionId == issue.QuestionId)?.QuestionNo),
                         OptionRegionArtifact.FileName)).ToArray());
             return await new StudentPackageBuilder(_encryption).BuildAsync(
                 request with { CompiledQuestions = compiled, OptionRegions = extraction.Artifact }, cancellationToken);

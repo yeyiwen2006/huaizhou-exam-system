@@ -163,6 +163,38 @@ public sealed class PostgresOperatorAccounts(NpgsqlDataSource dataSource) : IOpe
         return result;
     }
 
+    public async ValueTask<OperatorApprovalCount> CountUnreadAsync(AuthenticatedOperator actor, CancellationToken ct)
+    {
+        if (!actor.IsAdministrator) throw Rule(OperatorErrorCodes.NotAdministrator, "只有管理员可以查看待批准申请。");
+        await using var command = dataSource.CreateCommand("""
+            SELECT count(*)::integer FROM exam.operator_accounts a
+             WHERE a.status = 'pending' AND NOT EXISTS (
+                SELECT 1 FROM exam.operator_approval_reads r
+                 WHERE r.administrator_key = @admin AND r.applicant_key = a.username_key);
+            """);
+        command.Parameters.AddWithValue("admin", OperatorRules.Key(actor.Username));
+        return new OperatorApprovalCount((int)(await command.ExecuteScalarAsync(ct).ConfigureAwait(false))!);
+    }
+
+    public async ValueTask<ReadOperatorApprovalsResult> MarkReadAsync(ReadOperatorApprovalsRequest request,
+        AuthenticatedOperator actor, CancellationToken ct)
+    {
+        if (!actor.IsAdministrator) throw Rule(OperatorErrorCodes.NotAdministrator, "只有管理员可以标记待批准申请。");
+        if (request.Usernames is null || request.Usernames.Any(string.IsNullOrWhiteSpace))
+            throw Rule(ParticipationErrorCodes.InvalidRequest, "请指定已查看的账号。");
+        // 只标记该管理员实际看到的申请。读列表与本次提交之间到达的新申请仍然未读。
+        await using var command = dataSource.CreateCommand("""
+            INSERT INTO exam.operator_approval_reads(administrator_key, applicant_key)
+            SELECT @admin, username_key FROM exam.operator_accounts
+             WHERE status = 'pending' AND username_key = ANY(@applicants)
+             ORDER BY username_key
+            ON CONFLICT DO NOTHING;
+            """);
+        command.Parameters.AddWithValue("admin", OperatorRules.Key(actor.Username));
+        command.Parameters.AddWithValue("applicants", request.Usernames.Select(OperatorRules.Key).ToArray());
+        return new ReadOperatorApprovalsResult(await command.ExecuteNonQueryAsync(ct).ConfigureAwait(false));
+    }
+
     /// <summary>管理员批准、停用或重新启用账号。停用时撤销该账号全部会话；不能停用自己或最后一个启用的管理员。</summary>
     public async ValueTask<OperatorAccount> SetStatusAsync(SetOperatorStatusRequest request, AuthenticatedOperator actor,
         CancellationToken cancellationToken = default)
