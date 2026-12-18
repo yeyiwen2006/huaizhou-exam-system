@@ -121,23 +121,39 @@ public sealed partial class PostgresExamVersioningService : IExamVersioningServi
         return VersioningResult<ExamVersionSnapshot>.Success(OverlayCanonicalParticipants(snapshot));
     }
 
+    private sealed record PaperRead(string ExamId, string RowVersion, PaperStructure Structure);
+    private volatile PaperRead? _lastPaper;
+
     /// <summary>Read the published question structure without loading the roster or borrowing nested connections.</summary>
     public async ValueTask<PaperStructure?> GetPaperStructureAsync(
         string examId, CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
         if (string.IsNullOrWhiteSpace(examId)) return null;
-        await using var connection = await _dataSource.OpenConnectionAsync(cancellationToken);
-        await using var command = new NpgsqlCommand(
-            "SELECT (snapshot #> '{paper,structure}')::text FROM exam.version_state WHERE exam_id = @exam_id;",
-            connection);
-        command.Parameters.AddWithValue("exam_id", examId);
-        var value = await command.ExecuteScalarAsync(cancellationToken);
-        if (value is not string json) return null;
-        var structure = JsonSerializer.Deserialize<PaperStructure>(json, _json);
-        if (structure is not null && structure.Questions is null)
+        var previous = _lastPaper;
+        // Read the visible row on every request, including restores with the same paper number.
+        // Only materialize the large JSON structure when PostgreSQL returns a different tuple.
+        await using var command = _dataSource.CreateCommand("""
+            SELECT xmin::text || '/' || ctid::text AS row_version,
+                   CASE WHEN xmin::text || '/' || ctid::text <> $2
+                        THEN (snapshot #> '{paper,structure}')::text END
+              FROM exam.version_state WHERE exam_id = $1;
+            """);
+        command.Parameters.AddWithValue(examId);
+        command.Parameters.AddWithValue(previous?.ExamId == examId ? previous.RowVersion : "");
+        await using var reader = await command.ExecuteReaderAsync(cancellationToken);
+        if (!await reader.ReadAsync(cancellationToken)) return null;
+        var rowVersion = reader.GetString(0);
+        if (previous?.ExamId == examId && previous.RowVersion == rowVersion) return previous.Structure;
+        if (reader.IsDBNull(1)) return null;
+        var structure = JsonSerializer.Deserialize<PaperStructure>(reader.GetString(1), _json);
+        if (structure is null) return null;
+        if (structure.Questions is null)
             throw new InvalidDataException("已发布试卷的题目结构无法读取。");
-        return structure;
+        var frozen = new PaperStructure(Array.AsReadOnly(structure.Questions.Select(q =>
+            q with { OptionIds = Array.AsReadOnly(q.OptionIds.ToArray()) }).ToArray()));
+        _lastPaper = new(examId, rowVersion, frozen);
+        return frozen;
     }
 
     private ExamVersionSnapshot OverlayCanonicalParticipants(ExamVersionSnapshot snapshot)

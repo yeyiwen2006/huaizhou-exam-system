@@ -374,38 +374,12 @@ public partial class PdfQuestionView : UserControl
                 throw new InvalidDataException("PDF 页面尺寸无效。");
             var scale = Math.Min(RenderPointsScale, 2200 / Math.Max(size.Width, size.Height));
             var width = Math.Max(1, Math.Round(size.Width * scale));
-            using var output = new InMemoryRandomAccessStream();
-            await page.RenderToStreamAsync(output, new PdfPageRenderOptions
-            {
-                DestinationWidth = (uint)Math.Round(width),
-            });
-            var bytes = new byte[checked((int)output.Size)];
-            using (var reader = new DataReader(output.GetInputStreamAt(0)))
-            {
-                await reader.LoadAsync((uint)bytes.Length);
-                reader.ReadBytes(bytes);
-            }
-            try
-            {
-                var bitmap = CreateImage(bytes);
-                // 保留页面本来的 DIP 宽高；渲染分辨率、整数像素舍入和 PNG DPI 都不改变字号或物理比例。
-                pages[index] = new RenderedPage(bitmap, bitmap.PixelWidth, bitmap.PixelHeight,
-                    size.Width, size.Height, ContentBounds(bitmap));
-            }
-            finally { Array.Clear(bytes); }
+            var height = Math.Max(1, Math.Round(size.Height * scale));
+            var bitmap = PdfPageRenderer.Render(page, checked((int)width), checked((int)height), cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            pages[index] = new RenderedPage(bitmap, bitmap.PixelWidth, bitmap.PixelHeight,
+                size.Width, size.Height, ContentBounds(bitmap));
         }
         return pages;
-    }
-
-    private static BitmapSource CreateImage(byte[] pngBytes)
-    {
-        var image = new BitmapImage();
-        using var stream = new MemoryStream(pngBytes, writable: false);
-        image.BeginInit();
-        image.CacheOption = BitmapCacheOption.OnLoad;
-        image.StreamSource = stream;
-        image.EndInit();
-        image.Freeze();
-        return image;
     }
 }

@@ -113,26 +113,18 @@ public sealed class PostgresActivationPersistence(NpgsqlDataSource dataSource) :
             return results;
         }
 
-        public int GetLastDailySequence(DateOnly date)
+        public int? AllocateDailySequence(DateOnly date)
         {
-            using (var ensure = CreateCommand("""
-                INSERT INTO exam.activation_daily_sequences (activation_date, last_sequence)
-                VALUES (@activation_date, 0)
-                ON CONFLICT (activation_date) DO NOTHING;
-                """))
-            {
-                ensure.Parameters.AddWithValue("activation_date", date);
-                ensure.ExecuteNonQuery();
-            }
-
+            // The sequence and device registration still commit or roll back together.
             using var command = CreateCommand("""
-                SELECT last_sequence
-                  FROM exam.activation_daily_sequences
-                 WHERE activation_date = @activation_date
-                   FOR UPDATE;
+                INSERT INTO exam.activation_daily_sequences AS daily (activation_date, last_sequence)
+                VALUES (@activation_date, 1)
+                ON CONFLICT (activation_date) DO UPDATE SET last_sequence = daily.last_sequence + 1
+                WHERE daily.last_sequence < 9999
+                RETURNING last_sequence;
                 """);
             command.Parameters.AddWithValue("activation_date", date);
-            return Convert.ToInt32(command.ExecuteScalar(), System.Globalization.CultureInfo.InvariantCulture);
+            return (int?)command.ExecuteScalar();
         }
 
         public ActivationIdempotencyRecord? FindIdempotencyRecord(string requestId)

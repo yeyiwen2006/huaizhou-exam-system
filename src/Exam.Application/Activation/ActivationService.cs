@@ -40,11 +40,9 @@ public sealed class ActivationService(
             var number = existing?.ClientNumber;
             if (existing?.ActivationDate != date || number?.Length != 12)
             {
-                var sequence = checked(transaction.GetLastDailySequence(date) + 1);
-                if (sequence > 9999)
-                    throw Error(ActivationErrorCodes.DailySequenceExhausted, "服务器当日设备编号已用尽，请联系考务人员。");
+                var sequence = transaction.AllocateDailySequence(date)
+                    ?? throw Error(ActivationErrorCodes.DailySequenceExhausted, "服务器当日设备编号已用尽，请联系考务人员。");
                 number = string.Create(CultureInfo.InvariantCulture, $"{date:yyyyMMdd}{sequence:0000}");
-                transaction.SetLastDailySequence(date, sequence);
             }
 
             var device = existing is null
@@ -163,11 +161,8 @@ public sealed class ActivationService(
                     return ToResult(existing);
                 }
 
-                var nextSequence = checked(transaction.GetLastDailySequence(activationDate) + 1);
-                if (nextSequence > 9999)
-                {
-                    throw Error(ActivationErrorCodes.DailySequenceExhausted, "服务器当日设备编号已用尽。");
-                }
+                var nextSequence = transaction.AllocateDailySequence(activationDate)
+                    ?? throw Error(ActivationErrorCodes.DailySequenceExhausted, "服务器当日设备编号已用尽。");
 
                 var clientNumber = string.Create(
                     CultureInfo.InvariantCulture,
@@ -184,7 +179,6 @@ public sealed class ActivationService(
                     now,
                     1);
 
-                transaction.SetLastDailySequence(activationDate, nextSequence);
                 transaction.SaveDevice(device);
                 transaction.SaveActivationRequest(activationRequest with
                 {

@@ -30,8 +30,15 @@ public static class AnswerSheetContract
             return "此题不允许不作答标记。";
         if (answer.Kind != AnswerKind.Selected)
             return answer.OptionIds.Count == 0 ? null : "未选择的答案不能携带选项。";
-        if (answer.OptionIds.Count == 0 ||
-            (question.QuestionType == "single" && answer.OptionIds.Count != 1) ||
+        // A single selection cannot contain duplicates. This is the common path for a full sheet.
+        if (answer.OptionIds.Count == 1)
+        {
+            var selected = answer.OptionIds[0];
+            for (var i = 0; i < question.OptionIds.Count; i++)
+                if (question.OptionIds[i] == selected) return null;
+            return "答案包含重复、未知选项或不符合题型。";
+        }
+        if (answer.OptionIds.Count == 0 || question.QuestionType == "single" ||
             answer.OptionIds.Distinct(StringComparer.Ordinal).Count() != answer.OptionIds.Count ||
             answer.OptionIds.Any(id => !question.OptionIds.Contains(id, StringComparer.Ordinal)))
             return "答案包含重复、未知选项或不符合题型。";
