@@ -64,6 +64,17 @@ public sealed partial class PreparedExamImport : IDisposable
     /// </summary>
     public IReadOnlyList<string> ChangedQuestionsHint { get; }
 
+    // 与服务器收发的是题目标识，给操作人员核对的是卷面题号。
+    public string DeclaredQuestionNumbers => FormatNumbers(DeclaredChangedQuestions);
+    public string ChangedQuestionNumbers => FormatNumbers(ChangedQuestionsHint);
+
+    private string FormatNumbers(IReadOnlyList<string> ids)
+    {
+        var numbers = Questions.ToDictionary(q => q.QuestionId, q => q.QuestionNo, StringComparer.Ordinal);
+        return string.Join("、", ids.Select(id => numbers.TryGetValue(id, out var no) ? (int?)no : null)
+            .OrderBy(no => no ?? int.MaxValue).Select(no => no?.ToString() ?? "题号待核对"));
+    }
+
     /// <summary>是否属于开考后修订（相对首次导入）。</summary>
     public bool IsRevision => Expected.Versions.PaperVersion > 0;
 
@@ -93,7 +104,7 @@ public interface IExamImportService
     Task<ExamVersionSnapshot> PublishAsync(PreparedExamImport prepared, CancellationToken ct = default);
 }
 
-public class ImportPipeline(IExamPublicationClient api) : IExamImportService
+public class ImportPipeline(IExamPublicationClient api, bool useQuestionNumbersOnly = false) : IExamImportService
 {
     // Deterministic contract tests may substitute compilation; production constructors always use XeLaTeX.
     internal Func<TeXCompileRequest, CancellationToken, Task<TeXCompileResult>>? CompileOverride { get; init; }
@@ -216,7 +227,8 @@ public class ImportPipeline(IExamPublicationClient api) : IExamImportService
                     new OptionRegionSourceQuestion(q.QuestionId, compiled[q.QuestionId].OutputPdfPath!, q.Options!)).ToArray())), ct);
             if (!regions.Succeeded)
                 throw new InvalidDataException("选项定位检查失败：" + string.Join("；",
-                    regions.Issues.Select(issue => "第 " + manifest.Questions.FirstOrDefault(q => q.QuestionId == issue.QuestionId)?.QuestionNo + " 题：" + issue.Message)));
+                    regions.Issues.Select(issue => OptionRegionExtractor.DescribeIssue(issue,
+                        manifest.Questions.FirstOrDefault(q => q.QuestionId == issue.QuestionId)?.QuestionNo))));
             var subjects = manifest.Subjects.ToDictionary(x => x.SubjectId, x => x.Name, StringComparer.Ordinal);
             var groups = manifest.Groups.ToDictionary(x => x.GroupId, x => x, StringComparer.Ordinal);
             var answers = JsonSerializer.Deserialize<AnswerKeyFile>(answerJson, ImportJson.Create())!
@@ -284,7 +296,7 @@ public class ImportPipeline(IExamPublicationClient api) : IExamImportService
     }
 
     /// <summary>规范化操作者声明的变更题号；声明了清单之外的题号就早失败，不做猜测。</summary>
-    private static IReadOnlyList<string> ResolveDeclaredChangedQuestions(IReadOnlyList<string>? declared,
+    internal IReadOnlyList<string> ResolveDeclaredChangedQuestions(IReadOnlyList<string>? declared,
         IReadOnlyList<string> hint, ExamManifest manifest)
     {
         if (declared is not { Count: > 0 })
@@ -292,15 +304,17 @@ public class ImportPipeline(IExamPublicationClient api) : IExamImportService
             return hint;
         }
 
-        var ids = manifest.Questions.Select(question => question.QuestionId).ToHashSet(StringComparer.Ordinal);
+        var ids = useQuestionNumbersOnly ? null : manifest.Questions.Select(question => question.QuestionId).ToHashSet(StringComparer.Ordinal);
         var numbers = manifest.Questions.ToDictionary(question => question.QuestionNo, question => question.QuestionId);
         string Resolve(string reference)
         {
-            // Existing material may use decimal strings as identifiers. Preserve exact identifier matches.
-            if (ids.Contains(reference)) return reference;
+            // 命令行兼容旧材料中的数字标识，考务端只按卷面题号定位。
+            if (ids?.Contains(reference) == true) return reference;
             if (int.TryParse(reference, System.Globalization.NumberStyles.None,
                 System.Globalization.CultureInfo.InvariantCulture, out var number) && numbers.TryGetValue(number, out var id))
                 return id;
+            if (useQuestionNumbersOnly)
+                throw new InvalidDataException(number > 0 ? $"试卷中没有第 {number} 题，请核对变更题号。" : "请填写卷面上的数字题号，多个题号可用顿号分隔。");
             throw new InvalidDataException("声明的变更题号不在本次材料清单中：" + reference);
         }
         return declared.Select(reference => reference.Trim()).Where(reference => reference.Length > 0)

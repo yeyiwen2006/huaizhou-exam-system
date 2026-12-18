@@ -3,6 +3,10 @@ using Exam.Domain.Scoring;
 
 namespace Exam.Domain.Reporting;
 
+public enum ReportTableKind { StudentTotals, SubjectScores, SubjectAnswers, QuestionScores, ClassAverages }
+
+public sealed record ReportSheet(ReportTableKind Kind, string? SubjectId);
+
 // report calculation input. The production adapter must obtain and validate the
 // authoritative participation, collection, rule, and display versions first.
 public sealed record ReportQuestion(string QuestionId, int QuestionNo, ExactRational MaximumScore);

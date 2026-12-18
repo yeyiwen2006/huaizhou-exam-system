@@ -24,6 +24,23 @@ namespace Exam.Infrastructure.Compilation;
 /// </summary>
 public sealed class OptionRegionExtractor
 {
+    internal static string DescribeIssue(OptionRegionIssue issue, int? number)
+    {
+        var question = number is > 0 ? $"第 {number} 题" : "试题";
+        var option = issue.OptionId is null ? "" : $" 选项 {issue.OptionId}";
+        // PDF 链接目标名包含内部题目标识，只在诊断记录中保留。
+        var detail = issue.Code switch
+        {
+            OptionRegionIssueCode.ExpectedNameCollision => "多个选项使用了相同的定位标记",
+            OptionRegionIssueCode.MarkerUnexpected => "PDF 中存在清单未声明的选项标记",
+            OptionRegionIssueCode.MarkerUnresolved => "无法解析选项定位标记",
+            OptionRegionIssueCode.PageIndexInvalid => "选项标记指向的页码超出本题 PDF 页数",
+            OptionRegionIssueCode.DestinationPageMismatch => "选项标记与目标不在同一页",
+            _ => issue.Message
+        };
+        return $"{question}{option}：{detail}";
+    }
+
     public OptionRegionExtractionResult Extract(OptionRegionRequest request)
     {
         ArgumentNullException.ThrowIfNull(request);

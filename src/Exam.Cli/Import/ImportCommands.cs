@@ -91,7 +91,7 @@ internal static partial class ExamCli
                 {
                     compileFailed++;
                     Console.Error.WriteLine(
-                        $"编译失败 {question.QuestionId}：{string.Join("；", result.Issues.Select(i => i.Code))}");
+                        $"第 {question.QuestionNo} 题编译失败：{string.Join("；", result.Issues.Select(i => i.Code))}");
                     continue;
                 }
 
@@ -103,7 +103,7 @@ internal static partial class ExamCli
                 if (extraction.Succeeded) continue;
 
                 extractFailed++;
-                Console.Error.WriteLine("抽取失败 " + question.QuestionId + "：" + string.Join("；",
+                Console.Error.WriteLine($"第 {question.QuestionNo} 题抽取失败：" + string.Join("；",
                     extraction.Issues.Select(issue => issue.Code +
                         (issue.OptionId is null ? string.Empty : "(" + issue.OptionId + ")"))));
             }

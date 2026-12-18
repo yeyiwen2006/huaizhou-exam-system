@@ -345,7 +345,7 @@ public sealed class ExamManifestValidator
                 issues.Add(ImportIssue.Error(
                     ManifestRuleIds.QuestionDuplicateId,
                     $"{pointer}/questionId",
-                    $"题目标识重复：{question.QuestionId}。"));
+                    $"第 {question.QuestionNo} 题与前面的题目使用了相同的标识，请核对试题清单。"));
             }
 
             if (question.QuestionNo >= 1 && !seenNumbers.Add(question.QuestionNo))
@@ -696,13 +696,13 @@ public sealed class ExamManifestValidator
             if (!seen.Add(answer.QuestionId))
             {
                 issues.Add(ImportIssue.Error(ManifestRuleIds.AnswerKeyDuplicateQuestion, $"{pointer}/questionId",
-                    $"参考答案重复声明题目 {answer.QuestionId}；即使内容相同也不能静默取第一条。"));
+                    $"第 {answer.QuestionNo} 题的参考答案重复，请只保留一条。"));
             }
             if (string.IsNullOrWhiteSpace(answer.QuestionId)
                 || !questionsById.TryGetValue(answer.QuestionId, out var question))
             {
                 issues.Add(ImportIssue.Error(ManifestRuleIds.AnswerKeyUnknownQuestion, $"{pointer}/questionId",
-                    $"答案引用了清单中不存在的题目：{answer.QuestionId}。"));
+                    $"参考答案中的第 {answer.QuestionNo} 题未能匹配试题清单。"));
                 continue;
             }
             if (answer.QuestionNo != question.QuestionNo)

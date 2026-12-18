@@ -68,8 +68,8 @@ internal static partial class ExamCli
                     // 差异提示按内容算出，用来帮操作者确认；服务器会用同一算法核对声明。
                     Console.WriteLine("本次修订：" + (prepared.ChangedQuestionsHint.Count == 0
                         ? "没有内容差异"
-                        : "内容有变化的是 " + string.Join("、", prepared.ChangedQuestionsHint)) + "。");
-                    Console.WriteLine("将声明的变更题号：" + string.Join("、", prepared.DeclaredChangedQuestions) +
+                        : "内容有变化的是 " + prepared.ChangedQuestionNumbers) + "。");
+                    Console.WriteLine("将声明的变更题号：" + prepared.DeclaredQuestionNumbers +
                         "（服务器会按内容核对，不一致会拒绝发布）。");
                     Console.WriteLine("本次修改原因：" + prepared.Reason);
                 }

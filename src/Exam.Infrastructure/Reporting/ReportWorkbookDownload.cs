@@ -55,7 +55,11 @@ public static class ReportWorkbookDownload
         return new(bytes, server, node, epoch, expectedSnapshot);
     }
 
-    public static async Task SaveAsync(DownloadedWorkbook workbook, string destinationPath,
+    public static Task SaveAsync(DownloadedWorkbook workbook, string destinationPath,
+        Func<Task> validateBeforeCommit, CancellationToken cancellationToken = default) =>
+        SaveWorkbookAsync(workbook.Bytes, destinationPath, validateBeforeCommit, cancellationToken);
+
+    public static async Task SaveWorkbookAsync(ReadOnlyMemory<byte> bytes, string destinationPath,
         Func<Task> validateBeforeCommit, CancellationToken cancellationToken = default)
     {
         var destination = Path.GetFullPath(destinationPath);
@@ -69,7 +73,7 @@ public static class ReportWorkbookDownload
                 65536, FileOptions.Asynchronous | FileOptions.WriteThrough))
             {
                 created = true;
-                await file.WriteAsync(workbook.Bytes, cancellationToken);
+                await file.WriteAsync(bytes, cancellationToken);
                 await file.FlushAsync(cancellationToken);
                 file.Flush(true);
             }
