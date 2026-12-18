@@ -49,6 +49,8 @@ done
 | 证书 | 业务 HTTPS 填 `Kestrel:Certificates:Default:Path/Password`，管理 HTTPS 填 `Management:CertificatePath/CertificatePassword`。两机及 Windows 客户端都须信任签发机构，地址须在证书中。`PackageSecurity` 配置本机 RSA 题包私钥证书和密码、各节点的公开证书。节点 `CertificateThumbprint` 使用题包证书指纹。`StudentFailover:Nodes` 使用学生可达的地址和业务 HTTPS 证书的 `CertificateSha256`。 |
 | 容量和目录 | `Database:Capacity` 与 PostgreSQL 的连接上限、保留数一致。示例为 100 和 3，连接池上限 32。连接串不要另写冲突的池大小。两份配置的 `Backup:PostgresBinDirectory` 填实际工具目录。 |
 
+**从旧版升级**时一起更新业务和管理程序。两份配置的 `Recovery:SelectionPath` 必须指向同一个文件，示例为 `/srv/exam/configuration/recovery-selection.json`。旧模板只在管理端填写了这项，升级时请补到业务端。否则管理端已经选中恢复副本，业务进程仍可能打开原库。按 WAL 归档恢复时，两端的归档路径、集群标识、时间线和目标 LSN 也要一致。启用恢复副本后，业务就绪响应中的 `recoveryTargetVerified` 应为 `true`。
+
 **单机**只在 `RequiredNodeIds`、`Nodes`、`StudentFailover:Nodes`、`RecipientCertificatePaths` 里保留本机。删除 `ExamStandby`、`ExamStandbyTimeline`、`StandbyNodeId`、`StandbyHttpsUrl` 和 `PeerToken`。保留本机确认目录、节点身份及恢复库配置。
 
 **停库登录**需要含 RSA 私钥的管理证书和权限为 `0700` 的 `Management:OperatorCacheKeyDirectory`。在线核验后，本机可以在数据库不可用时核对最近 24 小时内验证过的账号。证书更换后先在线登录并演练停库认证。不需要离线认证时删除该配置项。[ASP.NET Core 密钥保护](https://learn.microsoft.com/en-us/aspnet/core/security/data-protection/configuration/overview?view=aspnetcore-10.0)
@@ -110,7 +112,11 @@ sudo -u examservice "$bin/initdb" -D /srv/exam/state/pgdata --locale=C --encodin
 sudo systemctl enable --now huaizhou-postgres.service
 ```
 
-数据库管理员建立业务账号及其拥有的空库，授予迁移、读写、执行 `pg_control_system()` 和 `pg_control_checkpoint()` 的权限。接管账号还要能执行 `pg_promote(boolean,integer)`。复制账号需要 `LOGIN`、`REPLICATION` 和连接 `postgres` 库执行 `pg_control_system()` 的权限。备份默认使用本机节点的 `ReplicationConnectionString`，单独指定时用 `ExamBackup` 和 `ExamRecoveryBackup`，地址端口与对应库一致。
+数据库管理员建立业务账号及其拥有的空库，授予迁移、读写、执行 `pg_control_system()` 和 `pg_control_checkpoint()` 的权限。接管账号还要能执行 `pg_promote(boolean,integer)`。管理端查询双机复制状态的账号需要 `pg_read_all_stats`，否则看不到其他账号的复制进度。恢复库连接账号需要 `pg_read_all_settings` 才能读取实际数据目录。按用途授予相应账号。
+
+复制账号需要 `LOGIN` 和 `REPLICATION`。在 `pg_hba.conf` 中允许它建立物理复制连接，也允许它连接 `postgres` 库。在该库授予执行 `pg_control_system()` 的权限。重建时管理端用此账号核对源集群、创建和清理本次重建的复制槽。`ReplicationConnectionString` 与同一节点的业务连接应使用相同的主机、端口和 TLS 模式。
+
+手动和自动物理备份默认使用本机节点的 `ReplicationConnectionString`。也可以用 `ConnectionStrings:ExamBackup` 单独指定。激活恢复副本后，如恢复业务账号没有复制权限，请给 `ConnectionStrings:ExamRecoveryBackup` 指定复制账号，主机和端口与 `ExamRecovery` 一致。
 
 仅在 A 的业务配置临时开启 `Database:ApplyMigrations` 和 `HighAvailability:BootstrapPrimary`。启动后检查业务就绪，立即将两个开关改回 `false`。B 始终关闭这两个开关。
 

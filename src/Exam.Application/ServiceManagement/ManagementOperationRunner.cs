@@ -65,16 +65,17 @@ public sealed partial class ManagementOperationRunner(
                 accepted = checkpoint;
         }
         await store.SaveAsync(accepted, cancellationToken); // No side effect before this durable write.
-        // Once accepted, HA work belongs to the durable journal rather than an HTTP/page
-        // lifetime. Process loss is reconciled from checkpoints; normal disconnects do not cancel it.
-        using var durableDeadline = HighAvailability.DurableFailoverCoordinator.IsFailover(kind)
+        // Losing the HTTP connection during a restore can strand a partial copy without
+        // a staging checkpoint. Once accepted, restores and HA work use the server deadline.
+        var failover = HighAvailability.DurableFailoverCoordinator.IsFailover(kind);
+        using var durableDeadline = kind == ManagementOperationKind.Restore || failover
             ? new CancellationTokenSource(ManagementTimeouts.HighAvailabilityOperation) : null;
         var executionToken = durableDeadline?.Token ?? cancellationToken;
         ManagementOperation? continuation = null;
         _executing.TryAdd(requestId, 0);
         try
         {
-            if (durableDeadline is not null)
+            if (failover && durableDeadline is not null)
             {
                 _cancellations[requestId] = durableDeadline;
                 if (await store.IsCancellationRequestedAsync(requestId, CancellationToken.None)) durableDeadline.Cancel();

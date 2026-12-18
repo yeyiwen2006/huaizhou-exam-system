@@ -71,6 +71,14 @@
         <Style x:Key="StatusLine" TargetType="TextBlock" BasedOn="{StaticResource CaptionText}">
             <Setter Property="Margin" Value="0,4,0,0" />
         </Style>
+        <Style x:Key="MonitoringNote" TargetType="TextBlock" BasedOn="{StaticResource CaptionText}">
+            <Setter Property="Margin" Value="0,0,0,10" />
+            <Style.Triggers>
+                <Trigger Property="Text" Value="">
+                    <Setter Property="Visibility" Value="Collapsed"/>
+                </Trigger>
+            </Style.Triggers>
+        </Style>
         <DataTemplate x:Key="ExamCardTemplate">
             <Button Command="{Binding OpenCommand}" Height="Auto" Margin="0,0,0,12" Padding="0" Cursor="Hand"
                     HorizontalContentAlignment="Stretch" AutomationProperties.Name="{Binding Name}">
@@ -594,9 +602,13 @@
                         <StackPanel>
                             <DockPanel>
                                 <Button DockPanel.Dock="Right" Content="刷新" Style="{StaticResource Btn.Primary}" MinWidth="108" Margin="0" VerticalAlignment="Top" Command="{Binding Monitoring.LoadCommand}"/>
+                                <Button DockPanel.Dock="Right" Content="导出实际参加考试名单" Style="{StaticResource Btn.Secondary}"
+                                        Margin="0,0,10,0" Padding="16,0" VerticalAlignment="Top"
+                                        ToolTip="将本场实际参加考试的所有考生导出到 Excel，不受下方筛选条件影响。"
+                                        Command="{Binding Monitoring.ExportAttendanceCommand}"/>
                                 <StackPanel>
                                     <TextBlock Text="考生参加考试与在线状态" Style="{StaticResource CardHeading}" />
-                                    <TextBlock Text="全部字段来自服务器同一次权威读取；本页在前台时每 0.75 秒自动刷新，收齐记录每 1 秒补取一次（离开本页也会继续提醒）。业务状态与连接状态分列显示，离线不会改变业务状态，没有有效通信记录时标识未登录。" Style="{StaticResource CardNote}" />
+                                    <TextBlock Text="本页每 0.75 秒刷新，离线考生仍计入实际参加考试人数。导出的 Excel 包含本场实际参加考试的所有考生，不受筛选影响。" Style="{StaticResource CardNote}" />
                                 </StackPanel>
                             </DockPanel>
                             <WrapPanel Margin="0,8,0,8">
@@ -625,10 +637,12 @@
                                     <Button Content="清除筛选" Style="{StaticResource ActionButton}" Margin="0" VerticalAlignment="Center" Command="{Binding Monitoring.ClearFiltersCommand}"/>
                                 </StackPanel>
                             </WrapPanel>
-                            <TextBlock Text="{Binding Monitoring.CountsText}" Style="{StaticResource CardNote}" />
-                            <TextBlock Text="{Binding Monitoring.AsOfText}" Style="{StaticResource CardNote}" />
-                            <TextBlock Text="{Binding Monitoring.RefreshNote}" Style="{StaticResource CardNote}" TextWrapping="Wrap" />
-                            <TextBlock Text="{Binding Monitoring.Status}" Style="{StaticResource CaptionText}" Margin="0,6,0,10"/>
+                            <WrapPanel>
+                                <TextBlock Text="{Binding Monitoring.CountsText}" Style="{StaticResource MonitoringNote}" FontWeight="SemiBold" Margin="0,0,24,10" />
+                                <TextBlock Text="{Binding Monitoring.AsOfText}" Style="{StaticResource MonitoringNote}" />
+                            </WrapPanel>
+                            <TextBlock Text="{Binding Monitoring.RefreshNote}" Style="{StaticResource MonitoringNote}" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Monitoring.Status}" Style="{StaticResource MonitoringNote}" TextWrapping="Wrap"/>
                             <DataGrid ItemsSource="{Binding Monitoring.FilteredRows}" SelectedItem="{Binding Monitoring.SelectedTableRow, Mode=TwoWay}"
                                 SelectionMode="Single" SelectionUnit="FullRow" HorizontalScrollBarVisibility="Auto" Height="300" IsReadOnly="True">
                                 <DataGrid.Columns>

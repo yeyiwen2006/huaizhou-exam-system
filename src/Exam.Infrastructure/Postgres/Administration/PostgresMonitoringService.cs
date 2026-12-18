@@ -31,7 +31,7 @@ public sealed class PostgresMonitoringService(NpgsqlDataSource source,TimeProvid
         command.Parameters.AddWithValue(examId);
         command.Parameters.AddWithValue(participationId);
         await using var reader = await command.ExecuteReaderAsync(ct);
-        if (!await reader.ReadAsync(ct)) throw AdministrationSql.Conflict("参试记录已变化，请刷新名单。");
+        if (!await reader.ReadAsync(ct)) throw AdministrationSql.Conflict("参加考试记录已变化，请刷新名单。");
         return new(examId, participationId, reader.GetInt64(0), reader.GetInt64(1), _time.GetUtcNow(), reader.GetBoolean(2),
             JsonSerializer.Deserialize<Dictionary<string, AnswerValue>>(reader.GetString(3), AdministrationSql.Json)!,
             JsonSerializer.Deserialize<PaperQuestionStructure[]>(reader.GetString(4), AdministrationSql.Json)!);

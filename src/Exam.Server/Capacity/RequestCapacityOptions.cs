@@ -6,8 +6,29 @@ public sealed record RequestCapacityOptions(
     int ResourcePermits,
     int QueueLimit = 300,
     int QueueTimeoutMilliseconds = 5000,
-    int TransportConnectionLimit = 2048)
+    int TransportConnectionLimit = 2048,
+    int StudentPeakQueueTimeoutMilliseconds = 20000)
 {
+    public int QueueTimeoutFor(HttpRequest request)
+    {
+        // Student clients allow 30 s for these requests. Keep time for the actual
+        // transaction and response even when an entire room arrives together.
+        var path = request.Path.Value?.TrimEnd('/');
+        if (HttpMethods.IsGet(request.Method) &&
+            string.Equals(path, "/api/v1/submissions/receipts", StringComparison.OrdinalIgnoreCase))
+            return StudentPeakQueueTimeoutMilliseconds;
+        if (!HttpMethods.IsPost(request.Method) && !HttpMethods.IsPut(request.Method))
+            return QueueTimeoutMilliseconds;
+        return path?.ToLowerInvariant() switch
+        {
+            "/api/v1/student/login" or "/api/v1/participation/login" or
+            "/api/v1/participation/prepare-entry" or "/api/v1/participation/confirm" or
+            "/api/v1/resources/unlock" or "/api/v1/submissions/progress" or
+            "/api/v1/submissions/final" => StudentPeakQueueTimeoutMilliseconds,
+            _ => QueueTimeoutMilliseconds
+        };
+    }
+
     public static RequestCapacityOptions Read(IConfiguration configuration, int poolMaximum)
     {
         var resources = Math.Clamp(poolMaximum / 8, 1, 8);
@@ -18,7 +39,8 @@ public sealed record RequestCapacityOptions(
             configuration.GetValue("RequestCapacity:ResourcePermits", resources),
             configuration.GetValue("RequestCapacity:QueueLimit", 300),
             configuration.GetValue("RequestCapacity:QueueTimeoutMilliseconds", 5000),
-            configuration.GetValue("RequestCapacity:TransportConnectionLimit", 2048));
+            configuration.GetValue("RequestCapacity:TransportConnectionLimit", 2048),
+            configuration.GetValue("RequestCapacity:StudentPeakQueueTimeoutMilliseconds", 20000));
         result.Validate(poolMaximum);
         return result;
     }
@@ -27,6 +49,7 @@ public sealed record RequestCapacityOptions(
     {
         if (CriticalPermits is < 1 or > 1024 || ApiPermits is < 1 or > 1024 || ResourcePermits is < 1 or > 256 ||
             QueueLimit is < 0 or > 4096 || QueueTimeoutMilliseconds is < 1 or > 120000 ||
+            StudentPeakQueueTimeoutMilliseconds is < 1 or > 120000 ||
             TransportConnectionLimit is < 300 or > 16384)
             throw new InvalidOperationException("RequestCapacity 的并发、排队、等待时间或传输连接上限不在允许范围内。");
         if (ResourcePermits >= poolMaximum || (long)ApiPermits + ResourcePermits >= poolMaximum)

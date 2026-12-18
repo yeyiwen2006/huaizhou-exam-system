@@ -38,7 +38,13 @@ public sealed class BusinessConfirmationMiddleware(RequestDelegate next)
         {
             await next(context);
             if (context.Response.StatusCode is >= 200 and < 300)
+            {
+                // The answer transaction has returned its connection. Allow later writes
+                // to join the next durability batch without sending success bytes early.
+                if (context.Request.Path.StartsWithSegments("/api/v1/submissions"))
+                    Capacity.RequestAdmissionMiddleware.BeginResponseTransfer(context, buffered.GetBuffer());
                 await confirmation.ConfirmAsync(context.RequestAborted);
+            }
             context.Response.Body = transport;
             buffered.Position = 0; await buffered.CopyToAsync(transport, context.RequestAborted);
         }
@@ -134,6 +140,7 @@ public static class BusinessConfirmationRegistration
 
     public static void MapStandbyConfirmation(this WebApplication app)
     {
+        var confirmationJson = JsonDefaults.Create();
         app.MapReplicaResources();
         app.MapGet("/replication/v1/readiness", async (HttpContext context, IConfiguration configuration) =>
         {
@@ -159,17 +166,17 @@ public static class BusinessConfirmationRegistration
             {
                 var witness = context.RequestServices.GetRequiredService<PostgresStandbyConfirmation>();
                 if (context.Request.Method == "GET")
-                { await context.Response.WriteAsJsonAsync(witness.Read(), JsonDefaults.Create(), context.RequestAborted); return; }
+                { await context.Response.WriteAsJsonAsync(witness.Read(), confirmationJson, context.RequestAborted); return; }
                 if (!context.Request.HasJsonContentType() || context.Request.ContentLength > 16384)
                     throw new IOException("确认请求格式无效。");
                 // Bound streamed request bodies as well as Content-Length.
                 using var buffer = new MemoryStream(); var bytes = new byte[4096]; int count;
                 while ((count = await context.Request.Body.ReadAsync(bytes, context.RequestAborted)) > 0)
                 { if (buffer.Length + count > 16384) throw new IOException("确认请求超限。"); buffer.Write(bytes, 0, count); }
-                var record = System.Text.Json.JsonSerializer.Deserialize<DurableConfirmation>(buffer.ToArray(), JsonDefaults.Create())
+                var record = System.Text.Json.JsonSerializer.Deserialize<DurableConfirmation>(buffer.ToArray(), confirmationJson)
                     ?? throw new IOException("确认请求缺失。");
                 await context.Response.WriteAsJsonAsync(await witness.ConfirmAsync(record, context.RequestAborted),
-                    JsonDefaults.Create(), context.RequestAborted);
+                    confirmationJson, context.RequestAborted);
             }
             catch (OperationCanceledException) when (context.RequestAborted.IsCancellationRequested) { }
             catch (Exception) { context.Response.StatusCode = 503; }

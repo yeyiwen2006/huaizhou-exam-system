@@ -27,6 +27,7 @@ public sealed record ConfirmationHead(DurableConfirmation Record, bool Confirmed
 
 public sealed class FileConfirmationStore(string directory)
 {
+    private static readonly JsonSerializerOptions Json = JsonDefaults.Create();
     private string HeadPath => Path.Combine(directory, "confirmation-head.json");
     private void Check()
     {
@@ -66,10 +67,10 @@ public sealed class FileConfirmationStore(string directory)
             using var file = new FileStream(HeadPath, FileMode.Open, FileAccess.Read, FileShare.Read | FileShare.Delete);
             if (file.Length is <= 0 or > 16384) throw new InvalidDataException("确认记录大小无效。");
             var bytes = new byte[checked((int)file.Length)]; file.ReadExactly(bytes);
-            var head = JsonSerializer.Deserialize<ConfirmationHead>(bytes, JsonDefaults.Create())
+            var head = JsonSerializer.Deserialize<ConfirmationHead>(bytes, Json)
                 ?? throw new InvalidDataException("确认记录缺失。");
             Validate(head.Record);
-            if (!bytes.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(head, JsonDefaults.Create())))
+            if (!bytes.AsSpan().SequenceEqual(JsonSerializer.SerializeToUtf8Bytes(head, Json)))
                 throw new InvalidDataException("确认记录不是完整规范记录。");
             // A different process may have renamed this head and failed before its directory sync.
             if (syncDirectory && OperatingSystem.IsLinux()) FlushLinuxDirectory(directory);
@@ -99,10 +100,11 @@ public sealed class FileConfirmationStore(string directory)
         try
         {
             await using (var file = new FileStream(temporary, FileMode.CreateNew, FileAccess.Write,
-                FileShare.None, 4096, FileOptions.WriteThrough))
+                FileShare.None, 4096, OperatingSystem.IsLinux() ? FileOptions.None : FileOptions.WriteThrough))
             {
-                await JsonSerializer.SerializeAsync(file, head, JsonDefaults.Create(), token);
+                await JsonSerializer.SerializeAsync(file, head, Json, token);
                 await file.FlushAsync(token);
+                // On Linux this fsync persists the completed file before the atomic rename.
                 FlushFile(file);
             }
             token.ThrowIfCancellationRequested(); Check();

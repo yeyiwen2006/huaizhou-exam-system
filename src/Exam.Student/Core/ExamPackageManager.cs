@@ -143,10 +143,15 @@ public sealed partial class ExamPackageManager : IDisposable
         !_state.Revoked && _state.PendingWithdraw is null;
 
     public Task<bool> PrepareAndDownloadAsync(IProgress<PackageDownloadProgress>? progress = null,
-        CancellationToken ct = default) => LockedAsync(async () =>
+        CancellationToken ct = default) => PrepareAndDownloadCoreAsync(progress, ControlGeneration, ct);
+
+    private Task<bool> PrepareAndDownloadCoreAsync(IProgress<PackageDownloadProgress>? progress,
+        long generation, CancellationToken ct) => LockedAsync(async () =>
     {
+        // 等待页的兜底请求可能排在开考指令之后。按取得锁时的状态决定，避免清掉刚解锁的题包。
+        if (generation != ControlGeneration) return false;
+        if (CurrentPhase == Phase.Unlocked) return true;
         LastPreparationErrorCode = null;
-        var generation = ControlGeneration;
         if (_state.PendingPaperInstallation is not null)
         {
             LastError = "本地更新提交结果尚未核对，请先执行答案恢复，不能覆盖原准备记录。";

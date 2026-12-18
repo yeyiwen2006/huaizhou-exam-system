@@ -119,6 +119,10 @@ public sealed class FileRecoveryDeploymentSelection
         var path = get("Recovery:SelectionPath");
         if (string.IsNullOrWhiteSpace(path)) return null;
         var selection = new FileRecoveryDeploymentSelection(path).Read();
+        // A verified rollback leaves an explicit original-database marker. A later HA
+        // role transition supersedes that marker, but never an active recovery target.
+        if (selection is { ConnectionReference: "Exam" } && selection.ServerId == serverId &&
+            selection.NodeId == nodeId && selection.ServerEpoch < epoch) return null;
         if (selection is not null && (selection.ServerId != serverId || selection.NodeId != nodeId || selection.ServerEpoch != epoch))
             throw new InvalidDataException("部署选择与本机服务器身份或预期代次不匹配。");
         return selection;

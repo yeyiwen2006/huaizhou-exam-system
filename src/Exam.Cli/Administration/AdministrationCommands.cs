@@ -129,7 +129,7 @@ internal static partial class ExamCli
                 {
                     // 事件写 stdout（一行一个，便于脚本消费）；可读提醒写 stderr。
                     Console.WriteLine(JsonSerializer.Serialize(item,json));
-                    var reminder=$"本场考试全部答卷已成功回收：{item.ParticipantCount} 名实际参试考生（名单版本 {item.RosterVersion}，{item.CompletedAt.ToOffset(TimeSpan.FromHours(8)):yyyy-MM-dd HH:mm:ss}）。";
+                    var reminder=$"本场考试全部答卷已成功回收：{item.ParticipantCount} 名实际参加考试的考生（名单版本 {item.RosterVersion}，{item.CompletedAt.ToOffset(TimeSpan.FromHours(8)):yyyy-MM-dd HH:mm:ss}）。";
                     WriteLiveDiagnostic(reminder);
                 }
                 Console.Out.Flush();
@@ -399,7 +399,7 @@ internal static partial class ExamCli
                         var snapshot=await Send<MonitoringSnapshot>(HttpMethod.Get,$"/api/v1/exams/{Uri.EscapeDataString(exam.ExamId)}/monitoring");
                         if(snapshot.ExamId!=exam.ExamId)throw new InvalidDataException("监测快照属于另一场考试。");
                         var participant=snapshot.Participants.SingleOrDefault(x=>x.ClientNumber==number&&x.ReceiptId is null)
-                            ??throw new ArgumentException("该学生端没有尚未回收的参试记录。");
+                            ??throw new ArgumentException("该学生端没有尚未回收的参加考试记录。");
                         var command=participant.Commands.Where(x=>x.EventType==CommandEventType.End&&x.CanResend).OrderByDescending(x=>x.StateVersion).FirstOrDefault()
                             ??throw new ArgumentException("没有可补传的结束指令。");
                         return ResendRequest(id,participant,command);

@@ -117,11 +117,21 @@ public static class ExamApiEndpointExtensions
             context.Response.Headers["X-Exam-Server-Epoch"] = identity.ServerEpoch.ToString(System.Globalization.CultureInfo.InvariantCulture);
             context.Response.Headers["X-Exam-Paper-Version"] = resource.Version.ToString(System.Globalization.CultureInfo.InvariantCulture);
             context.Response.Headers.CacheControl = "no-store";
-            return Results.Bytes(
-                resource.EncryptedContent,
-                "application/vnd.huaizhou.exam-package",
-                fileDownloadName: $"{resource.ResourceId}.epkg",
-                enableRangeProcessing: false);
+            // Authorization and materialization have finished. Only the socket write remains.
+            Capacity.RequestAdmissionMiddleware.BeginResponseTransfer(context, resource.EncryptedContent);
+            context.Response.ContentLength = resource.EncryptedContent.Length;
+            return Results.Stream(async stream =>
+            {
+                // Allow TLS backpressure between chunks. A single full-paper write
+                // can buffer a separate copy for every socket.
+                var remaining = resource.EncryptedContent;
+                while (!remaining.IsEmpty)
+                {
+                    var count = Math.Min(64 * 1024, remaining.Length);
+                    await stream.WriteAsync(remaining[..count], cancellationToken);
+                    remaining = remaining[count..];
+                }
+            }, "application/vnd.huaizhou.exam-package", fileDownloadName: $"{resource.ResourceId}.epkg");
         }).WithMetadata(new ReadOnlyObservation());
         return group;
     }

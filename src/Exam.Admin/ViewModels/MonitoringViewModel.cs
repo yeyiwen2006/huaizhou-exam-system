@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using System.IO;
 using Exam.Admin.Infrastructure;
 using Exam.Admin.Services;
 using Exam.Contracts.Administration;
@@ -17,11 +18,12 @@ namespace Exam.Admin.ViewModels;
 public sealed class MonitoringViewModel : BindableBase, IDisposable
 {
     private readonly AdminApiClient _api;
+    private readonly IFileDialogService _dialogs;
     private readonly TimeSpan _collectionPollInterval;
     private readonly TimeSpan _monitoringRefreshInterval;
     private CancellationTokenSource? _collectionPolling;
     private CancellationTokenSource? _monitoringRefresh;
-    /// <summary>状态栏仍是占位说明（尚未读到数据），首次成功读取后换成计数汇总。</summary>
+    /// <summary>首次成功读取后清除占位说明，参试和回收人数始终由 CountsText 显示。</summary>
     private bool _statusIsPlaceholder = true;
     private bool _isPageActive;
     private bool _connectionReady;
@@ -210,9 +212,10 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     private ConflictDeviceRow? _selectedConflictDevice;
 
     public MonitoringViewModel(AdminApiClient api, TimeSpan? collectionPollInterval = null,
-        TimeSpan? monitoringRefreshInterval = null)
+        TimeSpan? monitoringRefreshInterval = null, IFileDialogService? dialogs = null)
     {
         _api = api;
+        _dialogs = dialogs ?? new FileDialogService();
         _collectionPollInterval = collectionPollInterval ?? TimeSpan.FromSeconds(1);
         if (_collectionPollInterval <= TimeSpan.Zero)
             throw new ArgumentOutOfRangeException(nameof(collectionPollInterval));
@@ -222,6 +225,8 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
             throw new ArgumentOutOfRangeException(nameof(monitoringRefreshInterval));
         _api.ConfigurationChanged += OnConfigurationChanged;
         LoadCommand = new AsyncRelayCommand(LoadAsync, onError: SetError);
+        ExportAttendanceCommand = new AsyncRelayCommand(ExportAttendanceAsync,
+            () => ConnectionReady && !string.IsNullOrWhiteSpace(ExamId), SetError);
         LoadAnswersCommand = new AsyncRelayCommand(LoadSelectedAnswersAsync, () => SelectedRow is not null);
         DecideDeviceCommand = new AsyncRelayCommand(DecideDeviceAsync, onError: SetError);
         ResendCommand = new AsyncRelayCommand(ResendAsync, onError: SetError);
@@ -277,7 +282,12 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     public bool ConnectionReady
     {
         get => _connectionReady;
-        set { if (SetProperty(ref _connectionReady, value)) UpdatePolling(); }
+        set
+        {
+            if (!SetProperty(ref _connectionReady, value)) return;
+            UpdatePolling();
+            ExportAttendanceCommand.RaiseCanExecuteChanged();
+        }
     }
 
     public string ExamId
@@ -289,9 +299,12 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
             {
                 ResetContext();
                 UpdatePolling();
+                ExportAttendanceCommand.RaiseCanExecuteChanged();
             }
         }
     }
+
+    public string ExamName { get; set; } = string.Empty;
 
     public string FilterText
     {
@@ -356,7 +369,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
             if (detail.ExamId != exam || detail.ParticipationId != row.ParticipationId || detail.EntryVersion != row.EntryVersion ||
                 detail.AuthorizationVersion != row.AuthorizationVersion || detail.Questions is null || detail.Answers is null)
             {
-                SelectedAnswersText = "参试记录已变化，请刷新后重新查看。";
+                SelectedAnswersText = "参加考试记录已变化，请刷新后重新查看。";
                 return;
             }
             var source = detail.Submitted ? "已收答卷" : "已同步答案";
@@ -414,6 +427,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     }
 
     public AsyncRelayCommand LoadCommand { get; }
+    public AsyncRelayCommand ExportAttendanceCommand { get; }
     public AsyncRelayCommand LoadAnswersCommand { get; }
     public AsyncRelayCommand DecideDeviceCommand { get; }
     public AsyncRelayCommand ResendCommand { get; }
@@ -606,12 +620,12 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         AdoptPlaceholderStatus();
     }
 
-    /// <summary>读到数据后把“请点击刷新”这类占位说明换成计数汇总（只做一次，不覆盖操作反馈）。</summary>
+    /// <summary>读到数据后清除占位说明，不覆盖操作反馈。</summary>
     private void AdoptPlaceholderStatus()
     {
         if (!_statusIsPlaceholder) return;
         _statusIsPlaceholder = false;
-        Status = Summarize();
+        Status = string.Empty;
     }
 
     private void ReportAutoRefreshFailure(Exception exception)
@@ -687,6 +701,52 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         _api.ConfigurationChanged -= OnConfigurationChanged;
     }
 
+    public async Task ExportAttendanceAsync()
+    {
+        var context = _contextVersion;
+        var examId = ExamId.Trim();
+        bool Current() => !_disposed && ConnectionReady && context == _contextVersion;
+        if (!Current() || examId.Length == 0) return;
+        var invalid = Path.GetInvalidFileNameChars();
+        var name = string.IsNullOrWhiteSpace(ExamName) ? "考试" : ExamName.Trim();
+        var fileName = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
+        var path = _dialogs.SaveExcelFile($"{fileName}_实际参加考试名单.xlsx");
+        if (path is null || !Current()) return;
+
+        _statusIsPlaceholder = false;
+        Status = "正在读取本场实际参加考试名单…";
+        try
+        {
+            // 选择保存位置期间仍可能有人加入或退出，选定后再读取整场快照。
+            var snapshot = await _api.GetMonitoringSnapshotAsync(examId);
+            if (!Current()) return;
+            Apply(snapshot);
+            var temporary = Path.Combine(Path.GetDirectoryName(path)!, Path.GetRandomFileName());
+            var created = false;
+            try
+            {
+                await Task.Run(() =>
+                {
+                    using var output = new FileStream(temporary, FileMode.CreateNew, FileAccess.ReadWrite);
+                    created = true;
+                    RosterWorkbookService.WriteAttendance(output, snapshot);
+                });
+                if (!Current()) return;
+                File.Move(temporary, path, overwrite: true);
+                created = false;
+                Status = $"已导出实际参加考试名单，共 {snapshot.ActualCount} 人（截至 {snapshot.AsOf.ToLocalTime():HH:mm:ss}）。";
+            }
+            finally
+            {
+                if (created) File.Delete(temporary);
+            }
+        }
+        catch (Exception error)
+        {
+            if (Current()) Status = $"实际参加考试名单导出失败，原文件已保留。{FriendlyErrors.Describe(error)}";
+        }
+    }
+
     public async Task LoadAsync()
     {
         if (string.IsNullOrWhiteSpace(ExamId))
@@ -727,8 +787,8 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         }
         Apply(snapshot);
         RefreshNote = string.Empty;
-        _statusIsPlaceholder = false;
-        Status = Summarize();
+        Status = _actualCount == 0 ? "本场考试还没有实际参加考试考生。" : string.Empty;
+        _statusIsPlaceholder = _actualCount == 0;
     }
 
     private void ClearLoadedRows()
@@ -813,11 +873,6 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         }
         return changed;
     }
-
-    /// <summary>本次读取的汇总文案；只由手动刷新写入状态栏，自动刷新不覆盖考务的操作反馈。</summary>
-    private string Summarize() => _actualCount == 0
-        ? "本场考试还没有实际参加考试考生。"
-        : $"共 {_actualCount} 名实际参加考试考生；已回收 {_collectedCount} 份；未回收 {_actualCount - _collectedCount} 份。";
 
     public async Task DecideDeviceAsync()
     {

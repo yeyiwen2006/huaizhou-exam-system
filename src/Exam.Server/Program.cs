@@ -104,6 +104,8 @@ app.MapGet("/health/ready", async (
         configuredIdentity.ServerId,
         configuredIdentity.NodeId,
         configuredIdentity.ServerEpoch,
+        // The startup probe verified the business data source itself, including its actual PGDATA.
+        recoveryTargetVerified = recovery.Checks.Any(check => check.Name == "recovery-target" && check.Passed && check.BlocksWrites),
         serviceConfiguration = managedServiceConfiguration?.Value
     });
 });

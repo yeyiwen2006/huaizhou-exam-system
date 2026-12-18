@@ -13,6 +13,16 @@ namespace Exam.Infrastructure.HighAvailability;
 public sealed record PostgresNodeConnection(string NodeId, string ConnectionString)
 {
     public string? ReplicationConnectionString { get; init; }
+
+    internal static NpgsqlConnectionStringBuilder ReplicationSettings(NpgsqlConnectionStringBuilder management, string? replication)
+    {
+        if (string.IsNullOrWhiteSpace(replication)) return management;
+        var settings = new NpgsqlConnectionStringBuilder(replication);
+        if (!string.Equals(settings.Host, management.Host, StringComparison.OrdinalIgnoreCase) ||
+            settings.Port != management.Port || settings.SslMode != management.SslMode)
+            throw new IOException("复制连接须与已核实的源数据库使用相同主机、端口和 TLS 模式。");
+        return settings;
+    }
 }
 
 public sealed class PostgresNodeHealthProbe(
@@ -184,17 +194,16 @@ public sealed class StagedPostgresNodeRebuilder(
             throw new IOException("备机重建暂存目录必须不存在或为空，不会覆盖旧数据。");
         }
 
-        Directory.CreateDirectory(target);
+        if (OperatingSystem.IsLinux())
+            Directory.CreateDirectory(target, UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute);
+        else Directory.CreateDirectory(target);
         // The slot survives pg_basebackup until the rebuilt standby is actually started.
         // A temporary stream slot leaves a WAL recycling gap during verification/resource copy.
         var replicationSlot = options.PrecreatedReplicationSlot ?? SlotName(nodeId, target);
         if (replicationSlot.Length is < 1 or > 63 || replicationSlot.Any(c => !char.IsAsciiLetterLower(c) && !char.IsAsciiDigit(c) && c != '_'))
             throw new IOException("重建复制槽名称无效。");
         var managementConnection = new NpgsqlConnectionStringBuilder(source.ConnectionString);
-        var connection = string.IsNullOrWhiteSpace(source.ReplicationConnectionString)
-            ? managementConnection : new NpgsqlConnectionStringBuilder(source.ReplicationConnectionString);
-        if (!string.Equals(connection.Host, managementConnection.Host, StringComparison.OrdinalIgnoreCase) || connection.Port != managementConnection.Port)
-            throw new IOException("复制连接须与已核实的源数据库使用相同主机和端口。");
+        var connection = PostgresNodeConnection.ReplicationSettings(managementConnection, source.ReplicationConnectionString);
         var environment = new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["PGHOST"] = connection.Host ?? throw new InvalidOperationException("重建源数据库主机不能为空。"),
@@ -210,8 +219,11 @@ public sealed class StagedPostgresNodeRebuilder(
                 SslMode.VerifyFull => "verify-full",
                 _ => connection.SslMode.ToString().ToLowerInvariant()
             },
-            ["PGSSLROOTCERT"] = connection.RootCertificate ?? string.Empty
+            ["PGSSLROOTCERT"] = connection.RootCertificate ?? string.Empty,
+            ["PGSSLCERT"] = connection.SslCertificate ?? string.Empty,
+            ["PGSSLKEY"] = connection.SslKey ?? string.Empty
         };
+        if (!string.IsNullOrWhiteSpace(connection.Passfile)) environment["PGPASSFILE"] = connection.Passfile;
         List<string> arguments = ["--pgdata", target, "--write-recovery-conf", "--wal-method=stream", "--checkpoint=fast",
             "--compress=server-gzip:level=1", "--slot=" + replicationSlot, "--no-password", "--no-clean"];
         if (options.PrecreatedReplicationSlot is null) arguments.Add("--create-slot");

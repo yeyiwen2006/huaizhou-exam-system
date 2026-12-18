@@ -20,6 +20,8 @@ public sealed partial class StudentExamRuntime(
     Func<DeviceRecord, ServerNodeEnvelope, IExamCommandFeed>? commandFeedFactory = null) : IAsyncDisposable
 {
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly CancellationTokenSource _progressLifetime = new();
+    internal CancellationToken ProgressLifetime => _progressLifetime.Token;
     private readonly SemaphoreSlim _answerGate = new(1, 1);
     private readonly LocalStateKey? _localKey = localState is null ? null : new(
         device.ServerId ?? throw new ArgumentException("本地答题记录必须绑定可信逻辑服务器。", nameof(device)),
@@ -432,6 +434,7 @@ public sealed partial class StudentExamRuntime(
     private void OnSubmissionFixed(FixedSubmissionRecord record)
     {
         _recoveredSubmission = record;
+        _progressLifetime.Cancel();
         NotifyStateChanged();
     }
 
@@ -612,8 +615,9 @@ public sealed partial class StudentExamRuntime(
             {
                 // 依据本机已验证的持久指令，而不是原始网络消息；Received 回执丢失也不丢掉更新任务。
                 if (Manager.IsRecordedPaperUpdate(delivery)) _paperUpdate?.Notify(delivery);
+                // 服务器可能已收到确认，之后不会重发。即使确认响应丢失，也要应用本机已核实的开考或结束状态。
+                if (!_disposed && !ct.IsCancellationRequested) await SynchronizeLocalAnswersAsync(ct);
             }
-            await SynchronizeLocalAnswersAsync(ct);
             if (delivery.EventType == CommandEventType.End && await packageCommand && Manager.ExamEnded && HasFixedSubmission)
                 SubmissionRetryRequested?.Invoke(this, EventArgs.Empty);
             _handlingError = null;
@@ -686,6 +690,7 @@ public sealed partial class StudentExamRuntime(
                 _connectedParticipation = null;
                 _connectedServer = null;
                 Manager.Dispose();
+                _progressLifetime.Dispose();
                 _lifetime.Dispose();
                 _notificationGate.Release();
             }

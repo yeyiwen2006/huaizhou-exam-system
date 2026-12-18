@@ -460,7 +460,12 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform : IHighAv
         {
             if (reference.Value.Recovery || !SameState(reference.Value.State, before))
                 throw new DomainRuleException(ErrorCodes.NotActiveServer, "重建源尚未成为当前活动主机，请刷新后重试。", true);
-            try { ValidateRebuildPaths(); }
+            try
+            {
+                ValidateRebuildPaths();
+                var source = _options.Nodes[before.ActiveNodeId];
+                _ = PostgresNodeConnection.ReplicationSettings(new(source.ConnectionString), source.ReplicationConnectionString);
+            }
             catch (IOException error) { throw new DomainRuleException(ErrorCodes.InvalidInput, error.Message); }
         }
         return new(operation.RequestId, operation.ContentHash, operation.Kind, before, after,

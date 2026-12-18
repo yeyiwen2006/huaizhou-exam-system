@@ -34,7 +34,7 @@ public sealed class CollectionWatch
         if (page.Any(item => item is null || !StringComparer.Ordinal.Equals(item.ExamId, examId) ||
                 string.IsNullOrWhiteSpace(item.EventId) || item.RosterVersion < 1 || item.ParticipantCount <= 0 ||
                 item.CompletedAt == default))
-            throw new InvalidOperationException("收齐事件的考试、标识、名单版本或参试人数无效，未发出该页结果。");
+            throw new InvalidOperationException("收齐事件的考试、标识、名单版本或参加考试人数无效，未发出该页结果。");
         // 同一事件重复投递时内容必须一致：内容变过的重投与考务端弹窗同口径地拒绝整页。
         if (page.Any(item => _emittedById.TryGetValue(item.EventId, out var previous) && previous != item))
             throw new InvalidOperationException("收齐事件的内容与已发出的不一致，未发出该页结果。");

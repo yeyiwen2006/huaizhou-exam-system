@@ -292,7 +292,7 @@ public sealed class ExamVersionAggregate
         lock (_gate)
         {
             if (status.TargetPaperVersion != _paperVersion || status.InstalledPaperVersion > _paperVersion)
-                throw new InvalidDataException("参试修订记录与对应的试卷版本不一致。");
+                throw new InvalidDataException("考生参加考试的修订记录与对应的试卷版本不一致。");
             _participants[status.ParticipantId] = new ParticipantState(status.ParticipantId, status.ExamState,
                 status.TargetPaperVersion, status.InstalledPaperVersion, status.PaperUpdateState, status.LastError);
         }

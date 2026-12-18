@@ -24,6 +24,7 @@ public interface IDurableConfirmationPeer
 public sealed partial class HttpConfirmationPeer(HttpClient http, Uri endpoint, string serverId, string standbyNodeId,
     Func<string?> credential) : IDurableConfirmationPeer
 {
+    private static readonly System.Text.Json.JsonSerializerOptions ConfirmationJson = JsonDefaults.Create();
     private Uri Address()
     {
         if (endpoint.Scheme != "https" || !string.IsNullOrEmpty(endpoint.UserInfo) ||
@@ -44,7 +45,7 @@ public sealed partial class HttpConfirmationPeer(HttpClient http, Uri endpoint, 
         if (string.IsNullOrWhiteSpace(secret) || secret.Length < 32) throw new IOException("备节点确认凭据未配置。");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", secret);
         request.Headers.Add("X-Exam-Server-Id", serverId); request.Headers.Add("X-Exam-Node-Id", standbyNodeId);
-        if (record is not null) request.Content = JsonContent.Create(record, options: JsonDefaults.Create());
+        if (record is not null) request.Content = JsonContent.Create(record, options: ConfirmationJson);
         using var response = await http.SendAsync(request, HttpCompletionOption.ResponseHeadersRead, token);
         if (!response.IsSuccessStatusCode || response.Content.Headers.ContentLength > 16384)
             throw new IOException("备节点确认不可用。");
@@ -53,7 +54,7 @@ public sealed partial class HttpConfirmationPeer(HttpClient http, Uri endpoint, 
         var bytes = new byte[4096]; int count;
         while ((count = await body.ReadAsync(bytes, token)) > 0)
         { if (buffer.Length + count > 16384) throw new IOException("备节点确认响应超限。"); buffer.Write(bytes, 0, count); }
-        return System.Text.Json.JsonSerializer.Deserialize<T>(buffer.ToArray(), JsonDefaults.Create());
+        return System.Text.Json.JsonSerializer.Deserialize<T>(buffer.ToArray(), ConfirmationJson);
     }
     public async Task<DurableConfirmation> ConfirmAsync(DurableConfirmation record, CancellationToken token)
     {
@@ -105,15 +106,16 @@ public sealed class PostgresBusinessConfirmation(NpgsqlDataSource source, FileCo
                 await using var transaction = await connection.BeginTransactionAsync(token);
                 // This fence must flush locally even if the configured synchronous standby is absent.
                 // A healthy peer adds a second durable copy. Its absence cannot block local success.
-                await using var durability = new NpgsqlCommand("SET LOCAL synchronous_commit=local", connection, transaction);
-                await durability.ExecuteNonQueryAsync(token);
                 await using var fence = new NpgsqlCommand("""
+                    SET LOCAL synchronous_commit=local;
                     UPDATE exam.server_state SET updated_at=updated_at
-                    WHERE server_id=$1 AND active_node_id=$2 AND server_epoch=$3
+                    WHERE server_id=@server AND active_node_id=@node AND server_epoch=@epoch
                       AND protection_mode IN ('SynchronousDualNode','EmergencySingleNode','Recovering')
                       AND current_setting('fsync')='on' AND current_setting('full_page_writes')='on';
                     """, connection, transaction);
-                fence.Parameters.AddWithValue(serverId); fence.Parameters.AddWithValue(primaryNodeId); fence.Parameters.AddWithValue(epoch);
+                fence.Parameters.AddWithValue("server", serverId);
+                fence.Parameters.AddWithValue("node", primaryNodeId);
+                fence.Parameters.AddWithValue("epoch", epoch);
                 if (await fence.ExecuteNonQueryAsync(token) != 1) throw new IOException("确认时权威活动节点不匹配。");
                 await transaction.CommitAsync(token);
             }
