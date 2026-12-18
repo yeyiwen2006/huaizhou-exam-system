@@ -1,5 +1,6 @@
 using System.Globalization;
 using System.Numerics;
+using Exam.Contracts.Common;
 using Exam.Contracts.Grading;
 using Exam.Domain.Scoring;
 
@@ -196,7 +197,8 @@ public static class ReportCalculator
             ArgumentException.ThrowIfNullOrWhiteSpace(participant.CandidateId);
             ArgumentException.ThrowIfNullOrWhiteSpace(participant.DisplayName);
             if (!IsDigits(participant.ExamNumber) || !IsDigits(participant.ClassNumber) ||
-                !participants.TryAdd(participant.CandidateId, participant) ||
+                !participants.TryAdd(participant.CandidateId,
+                    participant with { ClassNumber = ClassNumberText.Normalize(participant.ClassNumber) }) ||
                 !examNumbers.Add(participant.ExamNumber))
                 throw new ArgumentException("参加考试者标识、编号或班级无效或重复。");
         }

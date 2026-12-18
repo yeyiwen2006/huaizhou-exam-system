@@ -3,6 +3,7 @@ using System.IO.Compression;
 using System.Text.RegularExpressions;
 using ClosedXML.Excel;
 using Exam.Contracts.Administration;
+using Exam.Contracts.Common;
 
 namespace Exam.Admin.Services;
 
@@ -41,7 +42,7 @@ public sealed partial class RosterWorkbookService
             row++;
             sheet.Cell(row, 1).Value = row - 1;
             sheet.Cell(row, 2).Value = participant.Name;
-            sheet.Cell(row, 3).Value = participant.ClassText;
+            sheet.Cell(row, 3).Value = ClassNumberText.Normalize(participant.ClassText);
             sheet.Cell(row, 4).Value = participant.AdmissionNo;
             sheet.Cell(row, 5).Value = participant.RoomGroupName;
             sheet.Cell(row, 6).Value = participant.ClientNumber;
@@ -122,11 +123,12 @@ public sealed partial class RosterWorkbookService
             }
 
             var issues = ValidateFields(name, classText, admissionNo).ToList();
+            if (issues.Count == 0) classText = ClassNumberText.Normalize(classText);
             var state = issues.Count == 0 ? RosterPreviewState.New : RosterPreviewState.Error;
             if (issues.Count == 0 && admissionIndex.TryGetValue(admissionNo, out var prior))
             {
                 if (StringComparer.Ordinal.Equals(prior.Name, name) &&
-                    StringComparer.Ordinal.Equals(prior.ClassText, classText))
+                    StringComparer.Ordinal.Equals(ClassNumberText.Normalize(prior.ClassText), classText))
                 {
                     state = RosterPreviewState.Duplicate;
                     issues.Add("该记录已存在，将跳过。 ");
@@ -208,6 +210,10 @@ public sealed partial class RosterWorkbookService
         else if (!DigitsOnly().IsMatch(classText))
         {
             yield return "班级只能包含数字，并按文本保存。 ";
+        }
+        else if (classText.Length > 32)
+        {
+            yield return "班级不能超过32位数字。 ";
         }
 
         if (admissionNo.Length == 0)

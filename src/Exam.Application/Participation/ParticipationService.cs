@@ -61,7 +61,7 @@ public sealed class ParticipationService(
         }
 
         var now = _timeProvider.GetUtcNow();
-        var candidate = matches[0].Candidate;
+        var candidate = matches[0].Candidate with { ClassText = ClassNumberText.Normalize(matches[0].Candidate.ClassText) };
         var examIds = matches.Select(match => match.ExamId).Distinct(StringComparer.Ordinal).Order(StringComparer.Ordinal).ToArray();
         var matchesByExam = matches
             .GroupBy(match => match.ExamId, StringComparer.Ordinal)

@@ -36,7 +36,8 @@ public sealed class PostgresReportSource(NpgsqlDataSource dataSource, PostgresAc
                    COALESCE((SELECT jsonb_agg(jsonb_build_object(
                        'candidateId', p.candidate_id, 'participationId', p.participation_id,
                        'entryVersion', p.entry_version,
-                       'examNumber', r.admission_no, 'displayName', r.candidate_name, 'classNumber', r.class_text,
+                       'examNumber', r.admission_no, 'displayName', r.candidate_name,
+                       'classNumber', coalesce(nullif(ltrim(r.class_text,'0'),''),'0'),
                        'submissionId', s.submission_id, 'paperVersion', s.paper_version,
                        'receiptId', s.receipt_id, 'answers', s.frozen_answers,
                        'gradingVersion', g.grading_version, 'questions', g.question_scores,

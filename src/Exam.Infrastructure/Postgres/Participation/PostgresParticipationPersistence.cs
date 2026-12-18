@@ -385,7 +385,7 @@ public sealed class PostgresParticipationPersistence(NpgsqlDataSource dataSource
             var candidate = new CandidateIdentity(
                 reader.GetString(2),
                 reader.GetString(3),
-                reader.GetString(4),
+                ClassNumberText.Normalize(reader.GetString(4)),
                 reader.GetString(5));
             var candidateIds = JsonSerializer.Deserialize<Dictionary<string, string>>(reader.GetString(7))
                 ?? throw new DataException("candidate_ids_by_exam is invalid.");

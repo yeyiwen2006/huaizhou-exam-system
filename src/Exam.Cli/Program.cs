@@ -125,7 +125,7 @@ internal static partial class ExamCli
         Console.WriteLine("  exams schedule NAME --input FILE      修改时间（expectedVersion、schedule、reason）");
         Console.WriteLine("  exams update 名称 --input FILE        修改考试名称及科目题组设置（开考前）");
         Console.WriteLine("  exams visibility 名称 on|off          设置是否在学生端显示");
-        Console.WriteLine("  roster list 名称                     查询已保存名册（保留班级与准考证号前导零）");
+        Console.WriteLine("  roster list 名称                     查询已保存名册（准考证号保留前导零）");
         Console.WriteLine("  roster import 名称 --input FILE      整批校验并原子导入，失败输出逐行问题且退出码非零");
         Console.WriteLine("  roster update|delete 名称 准考证号   更正或删除尚未入场的考生；update 使用 --input FILE");
         Console.WriteLine("  rooms list|create 名称               查询试场或创建试场");
