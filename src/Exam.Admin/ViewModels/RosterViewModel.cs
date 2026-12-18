@@ -4,6 +4,7 @@ using System.Windows;
 using Exam.Admin.Infrastructure;
 using Exam.Admin.Services;
 using Exam.Contracts.Administration;
+using Exam.Contracts.Common;
 
 namespace Exam.Admin.ViewModels;
 
@@ -205,7 +206,7 @@ public sealed class RosterViewModel : BindableBase, IDisposable
     {
         var row = new RosterImportRow(1, Name.Trim(), ClassText.Trim(), AdmissionNo.Trim());
         var errors = RosterWorkbookService.ValidateEntry(row.Name, row.ClassText, row.AdmissionNo);
-        if (errors.Count == 0) return row;
+        if (errors.Count == 0) return row with { ClassText = ClassNumberText.Normalize(row.ClassText) };
         Status = string.Join(' ', errors);
         return null;
     }
@@ -215,7 +216,8 @@ public sealed class RosterViewModel : BindableBase, IDisposable
         if (!StringComparer.Ordinal.Equals(snapshot.ExamId, _examId)) throw new InvalidOperationException("不能把其他考试名册应用到当前页面。");
         _snapshot = snapshot;
         Entries.Clear();
-        foreach (var row in snapshot.Entries) Entries.Add(new(row.Name, row.ClassText, row.AdmissionNo));
+        foreach (var row in snapshot.Entries)
+            Entries.Add(new(row.Name, ClassNumberText.Normalize(row.ClassText), row.AdmissionNo));
         SelectedEntry = null;
         Name = ClassText = AdmissionNo = string.Empty;
         InvalidatePreview();

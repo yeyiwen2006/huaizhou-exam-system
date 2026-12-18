@@ -42,7 +42,7 @@ public sealed class PostgresStudentDirectory(NpgsqlDataSource dataSource)
                      AND (c.exam_id IS NULL OR c.visible_to_students)
                      AND r.candidate_id = s.candidate_ids_by_exam ->> r.exam_id
                      AND r.candidate_name = s.candidate_name
-                     AND r.class_text = s.class_text
+                     AND ltrim(r.class_text, '0') = ltrim(s.class_text, '0')
                      AND r.admission_no = s.admission_no
               ) visible ON true
              WHERE s.session_id = @session_id AND s.device_id = @device_id

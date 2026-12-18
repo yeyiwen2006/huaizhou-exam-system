@@ -16,7 +16,7 @@ public sealed class PostgresCandidateRosterDirectory(NpgsqlDataSource dataSource
             SELECT exam_id, candidate_id, candidate_name, class_text, admission_no
               FROM exam.candidate_roster_entries
              WHERE candidate_name = @candidate_name
-               AND class_text = @class_text
+               AND ltrim(class_text, '0') = ltrim(@class_text, '0')
                AND admission_no = @admission_no
              ORDER BY exam_id;
             """);

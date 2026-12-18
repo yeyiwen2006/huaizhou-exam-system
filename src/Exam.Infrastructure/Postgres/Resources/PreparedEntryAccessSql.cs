@@ -21,7 +21,7 @@ internal static class PreparedEntryAccessSql
                 ON roster.exam_id = preparation.exam_id
                AND roster.candidate_id = preparation.candidate_id
                AND roster.candidate_name = session.candidate_name
-               AND roster.class_text = session.class_text
+               AND ltrim(roster.class_text, '0') = ltrim(session.class_text, '0')
                AND roster.admission_no = session.admission_no
               JOIN exam.exam_entry_access entry_access
                 ON entry_access.exam_id = preparation.exam_id

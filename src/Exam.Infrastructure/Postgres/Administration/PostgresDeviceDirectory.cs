@@ -17,7 +17,9 @@ public sealed class PostgresDeviceDirectory(NpgsqlDataSource source,TimeProvider
         await using var command=source.CreateCommand("""
             SELECT d.device_id,d.client_number,d.room_group_id,coalesce(g.name,'未分组') AS group_name,
                    d.activation_status,d.version,p.page,p.current_question_id,p.last_seen_at,p.disconnected_at,
-                   p.recovering,s.candidate_name,s.class_text,s.admission_no,p.exam_id,
+                   p.recovering,s.candidate_name,
+                   CASE WHEN s.class_text IS NOT NULL THEN coalesce(nullif(ltrim(s.class_text,'0'),''),'0') END AS class_text,
+                   s.admission_no,p.exam_id,
                    coalesce(c.exam_name,m.display_name,p.exam_id) AS exam_name
               FROM exam.activation_devices d
               LEFT JOIN exam.room_groups g ON g.group_id=d.room_group_id

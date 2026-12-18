@@ -63,7 +63,8 @@ public sealed class PostgresMonitoringService(NpgsqlDataSource source,TimeProvid
             WITH focus AS (
               SELECT participation_id,count(*)::integer AS count,coalesce(sum(duration_ms),0)::bigint AS duration
                 FROM exam.focus_loss_events WHERE exam_id=$1 GROUP BY participation_id)
-            SELECT p.participation_id,p.candidate_id,r.candidate_name,r.class_text,r.admission_no,
+            SELECT p.participation_id,p.candidate_id,r.candidate_name,
+                   coalesce(nullif(ltrim(r.class_text,'0'),''),'0') AS class_text,r.admission_no,
                    p.authorized_device_id,d.client_number,d.room_group_id,coalesce(g.name,'未分组') AS group_name,
                    p.business_state,p.entry_version,p.authorization_version,p.version,p.current_paper_version,
                    coalesce(progress.answer_version,0) AS answer_version,
@@ -92,7 +93,7 @@ public sealed class PostgresMonitoringService(NpgsqlDataSource source,TimeProvid
               LEFT JOIN focus ON focus.participation_id=p.participation_id
              WHERE p.exam_id=$1 AND (p.business_state IN ('waiting','answering','submitted') OR
                    EXISTS (SELECT 1 FROM exam.participation_device_conflicts x WHERE x.participation_id=p.participation_id))
-             ORDER BY r.class_text,r.admission_no,p.participation_id;
+             ORDER BY class_text,r.admission_no,p.participation_id;
             """,examId))
         {
             await using var reader=await command.ExecuteReaderAsync(ct);

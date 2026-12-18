@@ -38,10 +38,11 @@ public sealed class InMemoryCandidateRosterDirectory : ICandidateRosterDirectory
         CancellationToken cancellationToken = default)
     {
         cancellationToken.ThrowIfCancellationRequested();
+        var normalizedClass = ClassNumberText.Normalize(classText);
         IReadOnlyList<CandidateRosterEntry> matches = _entries.Values
             .Where(entry =>
                 StringComparer.Ordinal.Equals(entry.Candidate.Name, name) &&
-                StringComparer.Ordinal.Equals(entry.Candidate.ClassText, classText) &&
+                StringComparer.Ordinal.Equals(ClassNumberText.Normalize(entry.Candidate.ClassText), normalizedClass) &&
                 StringComparer.Ordinal.Equals(entry.Candidate.AdmissionNo, admissionNo))
             .OrderBy(entry => entry.ExamId, StringComparer.Ordinal)
             .ToArray();

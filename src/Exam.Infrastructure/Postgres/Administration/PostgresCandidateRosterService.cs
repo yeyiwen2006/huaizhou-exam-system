@@ -1,5 +1,6 @@
 using System.Data;
 using Exam.Contracts.Administration;
+using Exam.Contracts.Common;
 using Exam.Domain.Administration;
 using Npgsql;
 
@@ -37,7 +38,7 @@ public sealed class PostgresCandidateRosterService(NpgsqlDataSource source,TimeP
             var prior=current.Entries.SingleOrDefault(e=>e.CandidateId==candidateId)??throw AdministrationSql.Invalid("该考生已不在当前考试名单中。");
             var errors=RosterRules.Validate(request.Entry);
             if(errors.Count>0)throw AdministrationSql.Invalid(string.Join(" ",errors.Select(x=>x.Message)));
-            var row=request.Entry with{Name=request.Entry.Name.Trim(),ClassText=request.Entry.ClassText.Trim(),AdmissionNo=request.Entry.AdmissionNo.Trim()};
+            var row=RosterRules.Normalize(request.Entry);
             if(prior.Name==row.Name&&prior.ClassText==row.ClassText&&prior.AdmissionNo==row.AdmissionNo)return current;
             if(current.Entries.Any(e=>e.CandidateId!=candidateId&&e.AdmissionNo==row.AdmissionNo))throw AdministrationSql.Conflict("准考证号与已有考生冲突，未修改。");
             await RequireUnusedAsync(c,t,examId,candidateId,token);
@@ -94,7 +95,7 @@ public sealed class PostgresCandidateRosterService(NpgsqlDataSource source,TimeP
     {
         var entries=new List<CandidateRosterEntry>();
         await using(var query=AdministrationSql.Command(c,t,"SELECT candidate_id,candidate_name,class_text,admission_no FROM exam.candidate_roster_entries WHERE exam_id=$1 ORDER BY admission_no,candidate_id;",examId))
-        {await using var reader=await query.ExecuteReaderAsync(ct);while(await reader.ReadAsync(ct))entries.Add(new(reader.GetString(0),reader.GetString(1),reader.GetString(2),reader.GetString(3)));}
+        {await using var reader=await query.ExecuteReaderAsync(ct);while(await reader.ReadAsync(ct))entries.Add(new(reader.GetString(0),reader.GetString(1),ClassNumberText.Normalize(reader.GetString(2)),reader.GetString(3)));}
         await using var head=AdministrationSql.Command(c,t,"SELECT version FROM exam.roster_heads WHERE exam_id=$1;",examId);
         var version=await head.ExecuteScalarAsync(ct);return new(examId,version is long v?v:entries.Count>0?1:0,entries);
     }
