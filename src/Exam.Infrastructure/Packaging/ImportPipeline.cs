@@ -49,7 +49,7 @@ public sealed partial class PreparedExamImport : IDisposable
     public string Source { get; }
     public IReadOnlyList<ImportPreviewQuestion> Questions { get; }
 
-    /// <summary>本次发布记录的业务原因（首次导入用固定文案，修订用操作者填写的原因）。</summary>
+    /// <summary>发布备注。未填写时，首次导入用固定文案，修订留空。</summary>
     public string Reason { get; }
 
     /// <summary>
@@ -91,7 +91,7 @@ public sealed partial class PreparedExamImport : IDisposable
 public interface IExamImportService
 {
     /// <summary>
-    /// 检查材料并生成预览。开考后修订要给出原因；声明的变更题号省略时采用按内容算出的差异提示
+    /// 检查材料并生成预览。修订备注选填，声明的变更题号省略时采用按内容算出的差异提示
     /// （服务器仍会按内容核对，不一致即拒绝）。
     /// </summary>
     Task<PreparedExamImport> PrepareAsync(string source, string examId, CancellationToken ct = default,
@@ -108,7 +108,7 @@ public class ImportPipeline(IExamPublicationClient api, bool useQuestionNumbersO
 {
     // Deterministic contract tests may substitute compilation; production constructors always use XeLaTeX.
     internal Func<TeXCompileRequest, CancellationToken, Task<TeXCompileResult>>? CompileOverride { get; init; }
-    /// <param name="reason">本次发布记录的原因：首次导入可省略（用固定文案），开考后修订必须填写。</param>
+    /// <param name="reason">可选的发布备注。首次导入不填时使用固定文案。</param>
     /// <param name="changedQuestions">
     /// 开考后修订**声明**的变更题号。省略时采用按内容算出的差异提示；服务器会按内容核对，不一致即拒绝。
     /// </param>
@@ -252,10 +252,9 @@ public class ImportPipeline(IExamPublicationClient api, bool useQuestionNumbersO
                 ? ResolveDeclaredChangedQuestions(changedQuestions, hint, manifest)
                 : manifest.Questions.OrderBy(question => question.QuestionNo)
                     .Select(question => question.QuestionId).ToArray();
-            string publishReason;
-            if (revision && string.IsNullOrWhiteSpace(reason))
-                throw new InvalidOperationException("开考后修订必须填写本次修改备注。");
-            publishReason = string.IsNullOrWhiteSpace(reason) ? FirstImportReason : reason!;
+            var publishReason = string.IsNullOrWhiteSpace(reason)
+                ? (revision ? string.Empty : FirstImportReason)
+                : reason;
             var prepared = new PreparedExamImport(workspace, manifest, manifestJson, answerJson, expected, compiled,
                 preview, source, publishReason, declared, hint)
             { ConnectionGeneration = generation, LogicalServerId = api.ServerId,
@@ -473,7 +472,7 @@ public class ImportPipeline(IExamPublicationClient api, bool useQuestionNumbersO
                     await prepared.VerifyMaterialsAsync(ct);
                     var materialsEnvelope = await EncryptMaterialsAsync(encryption, prepared, certificates, ct);
                     // 声明集与原因在预览阶段定稿（发布只重放同一份已保存的请求）：
-                    // 首次发布是整卷 + 固定文案；修订是操作者确认过的变更题号 + 操作者填写的原因。
+                    // 修订使用预览时确认的变更题号和可选备注。
                     var request = new PublishExamBundleApiRequest(prepared.RequestId,
                         prepared.Expected.Versions.PaperVersion, prepared.Expected.Versions.GradingVersion,
                         prepared.ResourceId, prepared.ManifestJson, prepared.AnswerJson,

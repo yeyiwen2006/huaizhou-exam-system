@@ -152,7 +152,7 @@ internal static partial class ExamCli
         Console.WriteLine("  import verify 包目录                  本地校验并逐题编译、抽取选项坐标（不连服务器）");
         Console.WriteLine("  import preview 本地目录或ZIP --exam 考试名称 --output 新预览目录 [--server URL]");
         Console.WriteLine("                                        在本机检查、编译并保存私有逐题预览；尚未发布");
-        Console.WriteLine("                                        开考后修订再加：--reason 说明（必填）");
+        Console.WriteLine("                                        --reason 说明（修订备注，选填）");
         Console.WriteLine("                                        --changed 题号[,题号…] 可填卷面题号或材料 questionId，省略时按内容计算差异");
         Console.WriteLine("  import publish 预览目录 --confirm [--server URL]");
         Console.WriteLine("                                        确认同一预览后加密上传，原请求可安全重试");

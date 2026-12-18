@@ -71,7 +71,8 @@ internal static partial class ExamCli
                         : "内容有变化的是 " + prepared.ChangedQuestionNumbers) + "。");
                     Console.WriteLine("将声明的变更题号：" + prepared.DeclaredQuestionNumbers +
                         "（服务器会按内容核对，不一致会拒绝发布）。");
-                    Console.WriteLine("本次修改原因：" + prepared.Reason);
+                    if (!string.IsNullOrWhiteSpace(prepared.Reason))
+                        Console.WriteLine("本次修改原因：" + prepared.Reason);
                 }
                 Console.WriteLine("预览已保存到：" + Path.GetFullPath(output!));
                 Console.WriteLine("该目录包含敏感材料，仅向当前账户开放。请逐题打开 PDF、核对参考答案和选项绑定后再确认发布。");
