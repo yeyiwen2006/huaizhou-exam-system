@@ -88,7 +88,7 @@ public sealed class ExamImportViewModel : BindableBase, IDisposable
     public bool CanEditRevisionDetails => !IsBusy && _preview?.PublicationAttempted != true;
     public bool CanPublish => !_disposed && HasPreview && !IsBusy && _preview!.Expected.ExamId == ExamId;
 
-    /// <summary>本次修改备注：开考后修订必须填写，随发布一起记录。</summary>
+    /// <summary>本次修改备注选填，填写后随版本记录。</summary>
     public string PublishReason
     {
         get => _publishReason;
@@ -358,7 +358,7 @@ public sealed class ExamImportViewModel : BindableBase, IDisposable
             var revisionDetail = prepared.IsRevision
                 ? $"\n本次为开考后修订：试卷版本 {prepared.Expected.Versions.PaperVersion} → {prepared.TargetPaperVersion}" +
                   $"\n声明变更题号：{prepared.DeclaredQuestionNumbers}" +
-                  $"\n修改备注：{prepared.Reason}"
+                  (string.IsNullOrWhiteSpace(prepared.Reason) ? string.Empty : $"\n修改备注：{prepared.Reason}")
                 : string.Empty;
             var confirmed = await ConfirmPublicationAsync($"考试：{ExamName}\n来源：{prepared.Source}\n题目：{prepared.Questions.Count} 道{revisionDetail}\n确认已逐题查看版式、答案及选项绑定并正式发布？");
             if (context != _context || !ReferenceEquals(prepared, _preview)) return;
