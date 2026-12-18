@@ -984,19 +984,19 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         _statusIsPlaceholder = false;
         // 只对点击时的名单发送。刷新后已回执、结束或更换设备的旧指令不能转发到新设备。
         var recipients = rows.ToArray();
+        const int maxConcurrent = 8;
+        var pending = new List<Task<(bool Accepted, string? Error)>>(maxConcurrent);
         try
         {
             Status = $"正在{action}，共 {recipients.Length} 人…";
-            foreach (var chunk in recipients.Chunk(8))
+            // 有一人返回就递补下一人，慢回执只占自己的位置。
+            foreach (var row in recipients)
             {
+                if (pending.Count == maxConcurrent) await CollectOneAsync();
                 if (batch.IsCancellationRequested || _lifecycle != stage) break;
-                var results = await Task.WhenAll(chunk.Select(SendOneAsync));
-                foreach (var result in results)
-                {
-                    if (result.Accepted) accepted++;
-                    else if (result.Error is not null) { unknown++; firstError ??= result.Error; }
-                }
+                pending.Add(SendOneAsync(row));
             }
+            while (pending.Count > 0) await CollectOneAsync();
         }
         finally
         {
@@ -1009,6 +1009,15 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         if (skipped > 0) Status += "未发送的考生当前无可重发指令，或考试、连接及设备状态已变化。";
         if (firstError is not null) Status += $"\n{firstError}";
         ResendCompleted?.Invoke(action + "结果", Status);
+
+        async Task CollectOneAsync()
+        {
+            var completed = await Task.WhenAny(pending);
+            pending.Remove(completed);
+            var result = await completed;
+            if (result.Accepted) accepted++;
+            else if (result.Error is not null) { unknown++; firstError ??= result.Error; }
+        }
 
         async Task<(bool Accepted, string? Error)> SendOneAsync(MonitoringRow row)
         {

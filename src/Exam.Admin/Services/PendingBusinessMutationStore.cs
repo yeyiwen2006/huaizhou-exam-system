@@ -19,6 +19,17 @@ public sealed class PendingBusinessMutationStore(string directory)
     private string Scope(string server, string actor) => Path.Combine(_root, Hash(server + "\0" + actor));
     private static string Key(string method, string path, string body) => Hash(method + "\0" + path + "\0" + body);
 
+    private static string EntryPath(string scope, string method, string path, string bodyHash)
+    {
+        var key = Path.Combine(scope, Key(method, path, bodyHash));
+        var original = key + ".pending";
+        // 重发按原事件和目标设备逐人保存，不能挤占普通写操作的 128 个名额。
+        // 旧版丢回执留下的记录仍在原位置重试，确认后按原路径清理。
+        return method == "POST" && path.StartsWith("api/v1/commands/", StringComparison.Ordinal) &&
+               path.EndsWith("/resend", StringComparison.Ordinal) && !File.Exists(original)
+            ? key + ".resend" : original;
+    }
+
     public Mutation GetOrCreate(string server, string actor, long epoch, string method, string path, string body,
         string? requestId = null, long? targetVersion = null)
     {
@@ -26,7 +37,7 @@ public sealed class PendingBusinessMutationStore(string directory)
         var scope = Scope(server, actor);
         Check(scope); Directory.CreateDirectory(scope); Check(scope);
         using var guard = AcquireLock(scope);
-        var file = Path.Combine(scope, Key(method, path, bodyHash) + ".pending");
+        var file = EntryPath(scope, method, path, bodyHash);
         var current = Read(file);
         if (current is not null)
         {
@@ -36,7 +47,8 @@ public sealed class PendingBusinessMutationStore(string directory)
             if (epoch > current.Epoch) Write(file, current = current with { Epoch = epoch });
             return current;
         }
-        if (Directory.EnumerateFiles(scope, "*.pending").Take(128).Count() >= 128)
+        if (file.EndsWith(".pending", StringComparison.Ordinal) &&
+            Directory.EnumerateFiles(scope, "*.pending").Take(128).Count() >= 128)
             throw new InvalidOperationException("未确认的写操作过多，请先核对原请求。");
         var created = new Mutation(server, actor, method, path, bodyHash, requestId ?? Guid.NewGuid().ToString("N"), epoch)
         { TargetVersion = targetVersion };
@@ -49,7 +61,7 @@ public sealed class PendingBusinessMutationStore(string directory)
         var scope = Scope(expected.ServerId, expected.Actor);
         Check(scope);
         using var guard = AcquireLock(scope);
-        var file = Path.Combine(scope, Key(expected.Method, expected.Path, expected.BodyHash) + ".pending");
+        var file = EntryPath(scope, expected.Method, expected.Path, expected.BodyHash);
         if (Read(file) is { } current && current.RequestId == expected.RequestId && current.BodyHash == expected.BodyHash)
         {
             if (expected.Epoch < current.Epoch) throw new InvalidDataException("旧代次响应不能清除新节点上的未确认业务请求。");
