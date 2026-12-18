@@ -52,6 +52,9 @@ public sealed record SubmissionPersistenceResult(
 /// </summary>
 public interface ISubmissionStore
 {
+    /// <summary>首次交卷成功时，计分任务是否已在同一事务中持久化。</summary>
+    bool EnqueuesGradingOnSave => false;
+
     ValueTask SetAuthorizationStateAsync(
         SubmissionAuthorizationState state,
         CancellationToken cancellationToken = default);

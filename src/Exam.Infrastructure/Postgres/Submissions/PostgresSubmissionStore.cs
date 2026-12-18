@@ -23,6 +23,8 @@ public sealed class PostgresSubmissionStore : ISubmissionStore
         _dataSource = dataSource ?? throw new ArgumentNullException(nameof(dataSource));
     }
 
+    bool ISubmissionStore.EnqueuesGradingOnSave => true;
+
     private static DateTimeOffset CanonicalizeTimestamp(DateTimeOffset timestamp)
     {
         var utc = timestamp.ToUniversalTime();
@@ -156,10 +158,13 @@ public sealed class PostgresSubmissionStore : ISubmissionStore
                 persistedAt);
             // The conditional upsert checks the version while holding the row lock.
             // Only a stale client needs the previously stored answers in its response.
-            result = await TryUpsertProgressAsync(connection, transaction, progress, cancellationToken)
-                ? new ProgressPersistenceResult(ProgressPersistenceStatus.Saved, progress)
-                : new ProgressPersistenceResult(ProgressPersistenceStatus.VersionConflict,
-                    await FindProgressAsync(connection, transaction, request.ParticipationId, true, cancellationToken));
+            if (await TrySaveProgressAndReplayAsync(connection, transaction, request.RequestId, progress, cancellationToken))
+            {
+                await transaction.CommitAsync(cancellationToken);
+                return new ProgressPersistenceResult(ProgressPersistenceStatus.Saved, progress);
+            }
+            result = new ProgressPersistenceResult(ProgressPersistenceStatus.VersionConflict,
+                await FindProgressAsync(connection, transaction, request.ParticipationId, true, cancellationToken));
         }
 
         await InsertIdempotencyAsync(
@@ -500,20 +505,24 @@ public sealed class PostgresSubmissionStore : ISubmissionStore
         return (bool)(await command.ExecuteScalarAsync(cancellationToken) ?? false);
     }
 
-    private static async ValueTask<bool> TryUpsertProgressAsync(
+    private static async ValueTask<bool> TrySaveProgressAndReplayAsync(
         NpgsqlConnection connection,
         NpgsqlTransaction transaction,
+        string requestId,
         PersistedProgress progress,
         CancellationToken cancellationToken)
     {
+        // Send the full sheet once. A stale version returns no rows, so it cannot
+        // create a success replay record. The caller records the conflict instead.
         const string sql = """
+            WITH saved AS (
             INSERT INTO exam.participation_progress
                 (participation_id, exam_id, candidate_id, entry_version, device_id,
                  authorization_version, answer_version, paper_version, answers,
                  current_question_id, last_synced_at)
             VALUES
                 (@participation_id, @exam_id, @candidate_id, @entry_version, @device_id,
-                 @authorization_version, @answer_version, @paper_version, @answers,
+                 @authorization_version, @answer_version, @paper_version, @result_payload #> '{progress,answers}',
                  @current_question_id, @last_synced_at)
             ON CONFLICT (participation_id) DO UPDATE
                 SET exam_id = EXCLUDED.exam_id,
@@ -526,9 +535,16 @@ public sealed class PostgresSubmissionStore : ISubmissionStore
                     answers = EXCLUDED.answers,
                     current_question_id = EXCLUDED.current_question_id,
                     last_synced_at = EXCLUDED.last_synced_at
-             WHERE EXCLUDED.answer_version > exam.participation_progress.answer_version;
+             WHERE EXCLUDED.answer_version > exam.participation_progress.answer_version
+            RETURNING exam_id, candidate_id, participation_id, device_id
+            )
+            INSERT INTO exam.progress_idempotency
+                (request_id, exam_id, candidate_id, participation_id, device_id, result_payload, created_at)
+            SELECT @request_id, exam_id, candidate_id, participation_id, device_id, @result_payload, @last_synced_at
+              FROM saved;
             """;
         await using var command = new NpgsqlCommand(sql, connection, transaction);
+        command.Parameters.AddWithValue("request_id", NpgsqlDbType.Text, requestId);
         command.Parameters.AddWithValue("participation_id", NpgsqlDbType.Text, progress.ParticipationId);
         command.Parameters.AddWithValue("exam_id", NpgsqlDbType.Text, progress.ExamId);
         command.Parameters.AddWithValue("candidate_id", NpgsqlDbType.Text, progress.CandidateId);
@@ -541,9 +557,9 @@ public sealed class PostgresSubmissionStore : ISubmissionStore
         command.Parameters.AddWithValue("answer_version", NpgsqlDbType.Bigint, progress.AnswerVersion);
         command.Parameters.AddWithValue("paper_version", NpgsqlDbType.Bigint, progress.PaperVersion);
         command.Parameters.AddWithValue(
-            "answers",
+            "result_payload",
             NpgsqlDbType.Jsonb,
-            JsonSerializer.Serialize(progress.Answers, JsonOptions));
+            JsonSerializer.Serialize(new ProgressPersistenceResult(ProgressPersistenceStatus.Saved, progress), JsonOptions));
         AddNullable(command, "current_question_id", NpgsqlDbType.Text, progress.CurrentQuestionId);
         command.Parameters.AddWithValue(
             "last_synced_at",

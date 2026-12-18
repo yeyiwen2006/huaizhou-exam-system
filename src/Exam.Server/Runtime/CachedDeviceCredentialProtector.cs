@@ -13,7 +13,14 @@ public sealed class CachedDeviceCredentialProtector(IDeviceCredentialProtector i
     private static readonly MemoryCacheEntryOptions EntryOptions =
         new MemoryCacheEntryOptions().SetSize(1).SetSlidingExpiration(TimeSpan.FromMinutes(15));
 
-    public string Protect(string credential) => inner.Protect(credential);
+    public string Protect(string credential)
+    {
+        var verifier = inner.Protect(credential);
+        // The first authenticated request reads the same verifier back from the database.
+        // Registration has already paid for the derivation for this exact credential.
+        _verified.Set(verifier, HMACSHA256.HashData(_processKey, MemoryMarshal.AsBytes(credential.AsSpan())), EntryOptions);
+        return verifier;
+    }
 
     public bool Verify(string credential, string protectedCredential)
     {

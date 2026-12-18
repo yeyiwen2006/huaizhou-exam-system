@@ -193,12 +193,15 @@ public sealed class SubmissionService : IDisposable
                 return SubmissionOperationResult<SubmissionReceipt>.Failure(SubmissionErrorCode.SubmissionIdConflict,
                     "已保存的同编号答卷与本机固定内容或授权不一致，请联系考务人员核对。");
 
-            // Replaying after a lost response also reaches this idempotent queue operation, which
-            // repairs a crash between answer persistence and task publication without duplication.
-            await _gradingQueue.EnqueueOnceAsync(
-                result.Submission.SubmissionId,
-                result.Submission.Receipt.GradingVersion,
-                cancellationToken);
+            // PostgreSQL commits a new answer and its outbox entry together. Replays
+            // still repair missing tasks for older or imported submissions.
+            if (result.Status != SubmissionPersistenceStatus.Saved || !_store.EnqueuesGradingOnSave)
+            {
+                await _gradingQueue.EnqueueOnceAsync(
+                    result.Submission.SubmissionId,
+                    result.Submission.Receipt.GradingVersion,
+                    cancellationToken);
+            }
 
             return SubmissionOperationResult<SubmissionReceipt>.Success(
                 request.AnswerVersion.HasValue && result.Submission.SubmissionId == request.SubmissionId

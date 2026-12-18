@@ -24,7 +24,7 @@ public interface IActivationTransaction
 
     IReadOnlyList<DeviceActivationRequest> ListPendingRequests();
 
-    int GetLastDailySequence(DateOnly date);
+    int? AllocateDailySequence(DateOnly date);
 
     ActivationIdempotencyRecord? FindIdempotencyRecord(string requestId);
 
@@ -102,7 +102,11 @@ public sealed class InMemoryActivationPersistence : IActivationPersistence
                 .OrderBy(request => request.RequestedAt)
                 .ToList();
 
-        public int GetLastDailySequence(DateOnly date) => state.DailySequences.GetValueOrDefault(date);
+        public int? AllocateDailySequence(DateOnly date)
+        {
+            var last = state.DailySequences.GetValueOrDefault(date);
+            return last >= 9999 ? null : state.DailySequences[date] = last + 1;
+        }
 
         public ActivationIdempotencyRecord? FindIdempotencyRecord(string requestId) =>
             state.Idempotency.GetValueOrDefault(requestId);

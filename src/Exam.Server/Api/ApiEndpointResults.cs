@@ -224,8 +224,13 @@ internal static class ApiEndpointResults
         T? value,
         ApiError? error)
     {
-        var identity = configuration.GetSection(ServerIdentityOptions.SectionName).Get<ServerIdentityOptions>()
-            ?? new ServerIdentityOptions();
+        var identity = context.RequestServices.GetService<ServerNodeEnvelope>();
+        if (identity is null)
+        {
+            var options = configuration.GetSection(ServerIdentityOptions.SectionName).Get<ServerIdentityOptions>()
+                ?? new ServerIdentityOptions();
+            identity = new(options.ServerId, options.NodeId, options.ServerEpoch);
+        }
         return new ApiEnvelope<T>(
             identity.ServerId,
             identity.NodeId,

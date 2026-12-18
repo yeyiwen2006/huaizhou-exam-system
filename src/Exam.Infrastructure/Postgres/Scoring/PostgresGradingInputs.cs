@@ -1,6 +1,7 @@
 using System.Text.Json;
 
 using Exam.Contracts.Common;
+using Exam.Contracts.Grading;
 using Exam.Contracts.Submissions;
 using Exam.Contracts.Versioning;
 using Exam.Domain.Scoring;
@@ -20,6 +21,8 @@ public sealed class PostgresGradingInputs : IGradingInputs
     private static readonly JsonSerializerOptions JsonOptions = JsonDefaults.Create();
 
     private readonly NpgsqlDataSource _dataSource;
+    private sealed record Publication(GradingMaterialSnapshot Source, PublishedGradingRules Rules);
+    private volatile Publication? _lastPublication;
 
     public PostgresGradingInputs(NpgsqlDataSource dataSource)
     {
@@ -47,15 +50,30 @@ public sealed class PostgresGradingInputs : IGradingInputs
         return await reader.ReadAsync(cancellationToken) ? ReadSubmission(reader) : null;
     }
 
-    public async ValueTask<PublishedGradingRules?> LoadRulesAsync(string examId, CancellationToken cancellationToken = default)
+    public async ValueTask<PublishedGradingRules?> LoadRulesAsync(string examId, CancellationToken cancellationToken = default) =>
+        (await LoadPublicationAsync(examId, cancellationToken))?.Rules;
+
+    public async ValueTask<GradingMaterialSnapshot?> LoadSourceAsync(string examId, CancellationToken cancellationToken = default) =>
+        (await LoadPublicationAsync(examId, cancellationToken))?.Source;
+
+    private async ValueTask<Publication?> LoadPublicationAsync(string examId, CancellationToken cancellationToken)
     {
-        var source = await LoadSourceAsync(examId, cancellationToken);
-        return source is null ? null : new(ImportedGradingRules.Create(source.ManifestJson, source.AnswerKeyJson), source.GradingVersion);
+        var source = await ReadSourceAsync(examId, cancellationToken);
+        if (source is null) return null;
+        // 每次仍读当前发布。只有考试、版本、规则标识、清单和答案全文均相同，
+        // 才复用最近一次已校验的只读规则，避免同场每份答卷都重新解析和核算满分。
+        if (_lastPublication is { } cached && cached.Source == source) return cached;
+        var rules = ImportedGradingRules.Create(source.ManifestJson, source.AnswerKeyJson);
+        if (rules.ExamId != examId)
+            throw new InvalidDataException("计分规则源数据属于另一场考试。");
+        var publication = new Publication(source, new(rules, source.GradingVersion));
+        _lastPublication = publication;
+        return publication;
     }
 
-    public async ValueTask<Exam.Contracts.Grading.GradingMaterialSnapshot?> LoadSourceAsync(
+    private async ValueTask<GradingMaterialSnapshot?> ReadSourceAsync(
         string examId,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(examId);
 
@@ -85,9 +103,6 @@ public sealed class PostgresGradingInputs : IGradingInputs
         if (request is null || request.ExamId != examId || request.ExpectedVersion != gradingVersion - 1 ||
             string.IsNullOrWhiteSpace(request.ManifestJson) || string.IsNullOrWhiteSpace(request.AnswerKeyJson))
             throw new InvalidDataException("当前计分规则源数据缺失或版本、考试不一致；禁止使用旧规则替代。");
-        var rules = ImportedGradingRules.Create(request.ManifestJson, request.AnswerKeyJson);
-        if (rules.ExamId != examId)
-            throw new InvalidDataException("计分规则源数据属于另一场考试。");
         return new(examId, reader.GetInt64(2), gradingVersion, request.RuleSetId, request.ManifestJson, request.AnswerKeyJson);
     }
 
