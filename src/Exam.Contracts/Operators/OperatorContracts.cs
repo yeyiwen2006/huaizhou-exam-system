@@ -37,6 +37,10 @@ public sealed record OperatorSession(string Token, OperatorAccount Account)
 
 public sealed record SetOperatorStatusRequest(string Username, OperatorStatus Status);
 
+public sealed record OperatorApprovalCount(int Unread);
+public sealed record ReadOperatorApprovalsRequest(string[] Usernames);
+public sealed record ReadOperatorApprovalsResult(int Marked);
+
 public static class OperatorErrorCodes
 {
     public const string UsernameTaken = "OPERATOR_USERNAME_TAKEN";
