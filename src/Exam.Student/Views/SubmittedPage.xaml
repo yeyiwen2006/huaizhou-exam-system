@@ -34,13 +34,14 @@
                           Width="44" Height="44" />
                 </Border>
                 <TextBlock Text="已成功交卷"
-                           FontSize="{DynamicResource Font.Size.Display}"
+                           FontSize="24"
                            FontWeight="Bold"
                            Foreground="{DynamicResource Brush.Text.Primary}"
                            HorizontalAlignment="Center"
                            Margin="0,24,0,0" />
                 <TextBlock x:Name="RedirectText"
                            Style="{StaticResource CaptionText}"
+                           FontSize="{DynamicResource Font.Size.Body.Large}"
                            HorizontalAlignment="Center"
                            Margin="0,12,0,0"
                            Text="3 秒后自动返回选择考试页面" />

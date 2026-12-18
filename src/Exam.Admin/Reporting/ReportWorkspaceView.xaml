@@ -16,18 +16,30 @@
                 <Grid>
                     <Grid.ColumnDefinitions>
                         <ColumnDefinition Width="Auto" />
-                        <ColumnDefinition Width="*" />
                         <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="Auto" />
+                        <ColumnDefinition Width="*" />
                     </Grid.ColumnDefinitions>
-                    <TextBlock Text="查看表格" VerticalAlignment="Center" Margin="0,0,12,0" Style="{DynamicResource SectionTitle}" />
-                    <ComboBox x:Name="TableChooser" Grid.Column="1" MaxWidth="380" HorizontalAlignment="Left" MinWidth="200"
+                    <TextBlock Text="查看表格" VerticalAlignment="Center" Margin="0,0,12,0" Style="{DynamicResource CardTitle}" />
+                    <ComboBox x:Name="TableChooser" Grid.Column="1" MaxWidth="238" HorizontalAlignment="Left" MinWidth="184"
                               MinHeight="34" ItemsSource="{Binding Tables}" DisplayMemberPath="Title"
                               SelectedItem="{Binding SelectedTable, Mode=TwoWay}" IsEnabled="{Binding HasTables}"
-                              AutomationProperties.Name="选择表格" />
+                              ToolTip="{Binding SelectedTable.Title}" AutomationProperties.Name="选择表格" />
+                    <Button x:Name="ExportCurrentButton" Grid.Column="2" Content="导出当前表格"
+                            Command="{Binding DataContext.ExportCurrentCommand, RelativeSource={RelativeSource AncestorType=reporting:ReportPageView}}"
+                            Style="{DynamicResource Btn.Secondary}" MinWidth="116" Padding="12,0" Margin="8,0,0,0"
+                            ToolTip="导出所选表格的全部记录，查询只影响屏幕显示。" />
                     <!-- 按姓名或准考证号查询：只显示匹配学生，底部平均分不变；“返回”恢复完整表格。班级表不可查询。 -->
-                    <DockPanel Grid.Column="2" Margin="12,0,0,0" IsEnabled="{Binding CanSearch}">
-                        <TextBlock DockPanel.Dock="Left" Text="查询学生" Style="{DynamicResource FieldLabel}" Margin="0,0,8,0" VerticalAlignment="Center" />
-                        <TextBox x:Name="SearchBox" DockPanel.Dock="Left" Width="200"
+                    <Grid Grid.Column="3" Margin="14,0,0,0" IsEnabled="{Binding CanSearch}">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="*" MaxWidth="200" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Text="{Binding SearchLabel}" Style="{DynamicResource FieldLabel}" TextWrapping="Wrap"
+                                   Margin="0,0,8,0" VerticalAlignment="Center" HorizontalAlignment="Right" />
+                        <TextBox x:Name="SearchBox" Grid.Column="1"
                                  Text="{Binding SearchText, UpdateSourceTrigger=PropertyChanged}"
                                  AutomationProperties.Name="输入姓名或准考证号"
                                  ToolTip="输入姓名或准考证号，可只输入一部分；按回车查询。">
@@ -35,13 +47,11 @@
                                 <KeyBinding Key="Enter" Command="{Binding SearchCommand}" />
                             </TextBox.InputBindings>
                         </TextBox>
-                        <Button DockPanel.Dock="Left" Content="查询" Command="{Binding SearchCommand}" Style="{DynamicResource Btn.Primary}"
-                                MinWidth="64" Margin="8,0,0,0" />
-                        <Button DockPanel.Dock="Left" Content="返回" Command="{Binding ClearSearchCommand}" Style="{DynamicResource Btn.Secondary}"
-                                MinWidth="64" Margin="8,0,0,0" Visibility="{Binding IsSearching, Converter={StaticResource VisibleWhenTrue}}" />
-                        <TextBlock Text="{Binding SearchResultText}" Style="{DynamicResource CaptionText}"
-                                   Margin="12,0,0,0" VerticalAlignment="Center" TextTrimming="CharacterEllipsis" MaxWidth="220" />
-                    </DockPanel>
+                        <Button Grid.Column="2" Content="查询" Command="{Binding SearchCommand}" Style="{DynamicResource Btn.Primary}"
+                                MinWidth="60" Padding="12,0" Margin="8,0,0,0" />
+                        <Button Grid.Column="3" Content="返回" Command="{Binding ClearSearchCommand}" Style="{DynamicResource Btn.Secondary}"
+                                MinWidth="60" Padding="12,0" Margin="8,0,0,0" Visibility="{Binding IsSearching, Converter={StaticResource VisibleWhenTrue}}" />
+                    </Grid>
                 </Grid>
             </Border>
             <reporting:ReportTableView Grid.Row="1" Table="{Binding DisplayedTable}" UnavailableReason="{Binding UnavailableReason}" />

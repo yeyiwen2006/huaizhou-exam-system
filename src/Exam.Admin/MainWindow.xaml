@@ -9,6 +9,7 @@
         Background="{DynamicResource Brush.Background}"
         FontFamily="{DynamicResource Font.Family}"
         UseLayoutRounding="True"
+        PreviewMouseDown="OnSettingsMouseDown"
         Closed="MainWindow_OnClosed">
     <Window.Resources>
         <Style x:Key="FormLabel" TargetType="TextBlock" BasedOn="{StaticResource FieldLabel}" />
@@ -20,6 +21,71 @@
             <Setter Property="RowStyle">
                 <Setter.Value><Style TargetType="DataGridRow" /></Setter.Value>
             </Setter>
+        </Style>
+        <!-- 新增时同一行同时显示多个输入框，填齐后还原 DataGrid 原有的双击编辑。 -->
+        <Style x:Key="DraftField" TargetType="TextBox" BasedOn="{StaticResource Tbx.Base}">
+            <Setter Property="Height" Value="32"/>
+            <Setter Property="Margin" Value="6,0"/>
+            <Setter Property="Padding" Value="6,0"/>
+            <Setter Property="BorderBrush" Value="{DynamicResource Brush.Primary}"/>
+        </Style>
+        <Style x:Key="DraftNameCell" TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsAdding}" Value="True">
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="DataGridCell">
+                                <TextBox x:Name="DraftNameEditor" Style="{StaticResource DraftField}" AutomationProperties.Name="名称"
+                                         Text="{Binding Name, UpdateSourceTrigger=PropertyChanged}"/>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="DraftMaxCell" TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsAdding}" Value="True">
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="DataGridCell">
+                                <TextBox Style="{StaticResource DraftField}" AutomationProperties.Name="满分"
+                                         Text="{Binding MaxScore, UpdateSourceTrigger=PropertyChanged}"/>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="DraftCountCell" TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsAdding}" Value="True">
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="DataGridCell">
+                                <TextBox Style="{StaticResource DraftField}" AutomationProperties.Name="题量"
+                                         Text="{Binding QuestionCountText, UpdateSourceTrigger=PropertyChanged}"/>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </DataTrigger>
+            </Style.Triggers>
+        </Style>
+        <Style x:Key="DraftTypeCell" TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding IsAdding}" Value="True">
+                    <Setter Property="Template">
+                        <Setter.Value>
+                            <ControlTemplate TargetType="DataGridCell">
+                                <ComboBox Margin="6,0" Height="32" Padding="6,0,26,0" BorderBrush="{DynamicResource Brush.Primary}"
+                                          AutomationProperties.Name="题型" SelectedValuePath="Value" DisplayMemberPath="Label"
+                                          ItemsSource="{Binding DataContext.Exam.QuestionTypes, RelativeSource={RelativeSource AncestorType=Window}}"
+                                          SelectedValue="{Binding Type, UpdateSourceTrigger=PropertyChanged}"/>
+                            </ControlTemplate>
+                        </Setter.Value>
+                    </Setter>
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
         <Style x:Key="ImportPreviewCell" TargetType="TextBlock">
             <Setter Property="TextWrapping" Value="Wrap" />
@@ -62,7 +128,7 @@
         <Style x:Key="CardGap" TargetType="Border" BasedOn="{StaticResource Card}">
             <Setter Property="Margin" Value="0,0,0,16" />
         </Style>
-        <Style x:Key="CardHeading" TargetType="TextBlock" BasedOn="{StaticResource SectionTitle}">
+        <Style x:Key="CardHeading" TargetType="TextBlock" BasedOn="{StaticResource CardTitle}">
             <Setter Property="Margin" Value="0,0,0,2" />
         </Style>
         <Style x:Key="CardNote" TargetType="TextBlock" BasedOn="{StaticResource CaptionText}">
@@ -71,7 +137,7 @@
         <Style x:Key="StatusLine" TargetType="TextBlock" BasedOn="{StaticResource CaptionText}">
             <Setter Property="Margin" Value="0,4,0,0" />
         </Style>
-        <Style x:Key="MonitoringNote" TargetType="TextBlock" BasedOn="{StaticResource CaptionText}">
+        <Style x:Key="OptionalNote" TargetType="TextBlock" BasedOn="{StaticResource CaptionText}">
             <Setter Property="Margin" Value="0,0,0,10" />
             <Style.Triggers>
                 <Trigger Property="Text" Value="">
@@ -106,7 +172,7 @@
                         <Path Style="{StaticResource IconTile.Glyph}" Data="{StaticResource Icon.Document}" Width="22" Height="22" />
                     </Border>
                     <StackPanel Grid.Column="1" VerticalAlignment="Center">
-                        <TextBlock Text="{Binding Name}" Style="{StaticResource SectionTitle}" TextWrapping="Wrap"/>
+                        <TextBlock Text="{Binding Name}" Style="{StaticResource CardTitle}"/>
                         <TextBlock Text="{Binding TimeText}" Style="{StaticResource BodyText}" Margin="0,6,0,0"/>
                         <TextBlock Text="{Binding ParticipantsText}" Style="{StaticResource CaptionText}" Margin="0,2,0,0"/>
                     </StackPanel>
@@ -154,28 +220,48 @@
             <!-- 已登录状态栏：账号信息 + 退出登录 + 服务器状态 + 当前考试条。 -->
             <Border Style="{StaticResource TopBar}">
                 <Grid>
+                    <Grid.ColumnDefinitions>
+                        <ColumnDefinition Width="*" />
+                        <ColumnDefinition Width="Auto" />
+                    </Grid.ColumnDefinitions>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="Auto" />
                         <RowDefinition Height="Auto" />
-                        <RowDefinition Height="Auto" />
                     </Grid.RowDefinitions>
-                    <DockPanel>
-                        <Button x:Name="LogoutButton" DockPanel.Dock="Right" Content="退出登录" Style="{StaticResource Btn.Secondary}" MinWidth="96" Padding="14,0"
-                                IsEnabled="{Binding Connection.IsAuthenticated}" Click="OnLogoutRequested" />
+                    <Button x:Name="LogoutButton" Grid.Column="1" VerticalAlignment="Center" Margin="12,0,0,0"
+                            Content="退出登录" Style="{StaticResource Btn.Secondary}" MinWidth="96" Padding="14,0"
+                            IsEnabled="{Binding Connection.IsAuthenticated}" Click="OnLogoutRequested" />
+                    <Grid HorizontalAlignment="Left" VerticalAlignment="Center">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="Auto" />
+                            <ColumnDefinition Width="Auto" />
+                        </Grid.ColumnDefinitions>
                         <Border Style="{StaticResource IconTile}" Width="36" Height="36" CornerRadius="9" Margin="0,0,12,0">
                             <Path Style="{StaticResource IconTile.Glyph}" Data="{StaticResource Icon.Users}" Width="18" Height="18" />
                         </Border>
-                        <TextBlock Text="{Binding Connection.AccountTitle}" Style="{StaticResource SectionTitle}" VerticalAlignment="Center" />
-                    </DockPanel>
-                    <StackPanel Grid.Row="1" Orientation="Horizontal" Margin="0,8,0,0">
-                        <Path Data="{StaticResource Icon.Server}" Style="{StaticResource IconTile.Glyph}" Width="13" Height="13"
-                              Stroke="{DynamicResource Brush.Text.Secondary}" StrokeThickness="1.5" Margin="0,0,6,0" />
-                        <TextBlock Text="{Binding Connection.Status}" Style="{StaticResource CaptionText}" VerticalAlignment="Center" />
-                        <Button Content="试卷导入中，查看进度" Style="{StaticResource Btn.Secondary}" Padding="12,0" Margin="16,0,0,0"
+                        <TextBlock Grid.Column="1" Text="{Binding Connection.AccountTitle}" Style="{StaticResource SectionTitle}"
+                                   VerticalAlignment="Center" TextTrimming="CharacterEllipsis" ToolTip="{Binding Connection.AccountTitle}" />
+                        <controls:StatusPill Grid.Column="2" Margin="12,0,0,0" VerticalAlignment="Center">
+                            <controls:StatusPill.Style>
+                                <Style TargetType="controls:StatusPill">
+                                    <Setter Property="Text" Value="考务服务未连接" />
+                                    <Setter Property="Level" Value="Warning" />
+                                    <Style.Triggers>
+                                        <DataTrigger Binding="{Binding Connection.IsConnected}" Value="True">
+                                            <Setter Property="Text" Value="已连接" />
+                                            <Setter Property="Level" Value="Success" />
+                                        </DataTrigger>
+                                    </Style.Triggers>
+                                </Style>
+                            </controls:StatusPill.Style>
+                        </controls:StatusPill>
+                        <Button Grid.Column="3" Content="试卷导入中，查看进度" Style="{StaticResource Btn.Secondary}" Padding="12,0" Margin="16,0,0,0"
                             Visibility="{Binding HasImportActivity, Converter={StaticResource BoolToVis}}" Command="{Binding ShowImportProgressCommand}"/>
-                    </StackPanel>
+                    </Grid>
                     <!-- 当前考试：进入某场考试或新建考试时显示，不在主页显示。 -->
-                    <Border Grid.Row="2" Margin="-28,12,-28,-12" Padding="28,10"
+                    <Border Grid.Row="1" Grid.ColumnSpan="2" Margin="-28,12,-28,-12" Padding="28,10"
                             Background="{DynamicResource Brush.Primary.Soft}"
                             Visibility="{Binding ShowCurrentExamBar, Converter={StaticResource BoolToVis}}">
                         <DockPanel>
@@ -194,15 +280,14 @@
         <TabItem Header="全部考试" Tag="{StaticResource Icon.Layers}" IsEnabled="{Binding Connection.IsConnected}">
             <ScrollViewer Style="{StaticResource PageScroller}">
                 <StackPanel Style="{StaticResource PageBody}">
-                    <DockPanel Margin="0,0,0,20">
+                    <DockPanel Margin="0,0,0,12">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                             <Button Content="刷新" Style="{StaticResource ActionButton}" Margin="0,0,8,0" Command="{Binding Home.RefreshCommand}"/>
                             <Button Content="添加考试" Style="{StaticResource PrimaryAction}" Margin="0" Command="{Binding Home.AddExamCommand}"/>
                         </StackPanel>
-                        <HeaderedContentControl Style="{StaticResource PageHeading}" Header="全部考试" Tag="{StaticResource Icon.Layers}" Margin="0"
-                                                Content="点击考试进入设置、监控和成绩统计，或添加一场考试。" />
+                        <HeaderedContentControl Style="{StaticResource PageHeading}" Header="全部考试" Tag="{StaticResource Icon.Layers}" Margin="0" />
                     </DockPanel>
-                    <TextBlock Text="{Binding Home.Status}" Style="{StaticResource CaptionText}" Margin="0,0,0,12"/>
+                    <TextBlock Text="{Binding Home.Status}" Style="{StaticResource OptionalNote}"/>
                     <StackPanel Margin="0,0,0,12" Visibility="{Binding Home.HasArchiveStatus, Converter={StaticResource BoolToVis}}">
                         <TextBlock Text="{Binding Home.ArchiveStatus}" Style="{StaticResource BodyText}" TextWrapping="Wrap"/>
                         <Button Content="停止等待" Style="{StaticResource ActionButton}" HorizontalAlignment="Left" Margin="0,6,0,0"
@@ -218,70 +303,62 @@
         <TabItem Header="考试设置" Tag="{StaticResource Icon.Calendar}" IsEnabled="{Binding CanEditSettings}">
             <ScrollViewer Style="{StaticResource PageScroller}">
                 <StackPanel Style="{StaticResource PageBody}">
-                    <HeaderedContentControl Style="{StaticResource PageHeading}" Header="{Binding Exam.Heading}" Tag="{StaticResource Icon.Calendar}"
-                                    Content="填写考试名称、起止时间、科目与题组计分规则，保存到服务器后由此生成学生端的考试说明。" />
+                    <HeaderedContentControl Style="{StaticResource PageHeading}" Header="{Binding Exam.Heading}"
+                                            Tag="{StaticResource Icon.Calendar}" Margin="0,0,0,14" />
                     <Border Style="{StaticResource CardGap}">
                         <StackPanel>
-                            <TextBlock Text="考试基础信息" Style="{StaticResource CardHeading}" />
-                            <TextBlock Text="考试名称会用作试题文件名的开头，不能包含 \ / : * ? &quot; &lt; &gt; | 等字符；时间按“年-月-日 时:分”填写。" Style="{StaticResource CardNote}" />
+                            <TextBlock Text="考试基础信息" Style="{StaticResource CardHeading}" Margin="0,0,0,12" />
                             <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
+                                <Grid.ColumnDefinitions><ColumnDefinition Width="1.4*"/><ColumnDefinition/><ColumnDefinition/></Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0">
-                                    <TextBlock Text="考试名称" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Text="考试名称（不能包含 \ / : * ? &quot; &lt; &gt; | 等字符）" Style="{StaticResource FormLabel}" TextWrapping="Wrap"/>
                                     <TextBox Style="{StaticResource FormTextBox}" IsEnabled="{Binding Exam.IsNameEditable}"
                                              Text="{Binding Exam.Name, UpdateSourceTrigger=PropertyChanged}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="1">
-                                    <TextBlock Text="开始时间" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Text="开始时间（年-月-日 时:分）" Style="{StaticResource FormLabel}"/>
                                     <TextBox Style="{StaticResource FormTextBox}" IsEnabled="{Binding Exam.CanEditTime}" Text="{Binding Exam.ScheduledStartText, UpdateSourceTrigger=PropertyChanged}"/>
                                 </StackPanel>
                                 <StackPanel Grid.Column="2">
-                                    <TextBlock Text="结束时间" Style="{StaticResource FormLabel}"/>
+                                    <TextBlock Text="结束时间（年-月-日 时:分）" Style="{StaticResource FormLabel}"/>
                                     <TextBox Style="{StaticResource FormTextBox}" Margin="0,0,0,12" IsEnabled="{Binding Exam.CanEditTime}" Text="{Binding Exam.ScheduledEndText, UpdateSourceTrigger=PropertyChanged}"/>
                                 </StackPanel>
                             </Grid>
-                            <TextBlock Text="修改时间备注" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Text="修改时间备注（选填）" Style="{StaticResource FormLabel}"/>
                             <TextBox Style="{StaticResource FormTextBox}" MaxLength="1000"
                                      IsEnabled="{Binding Exam.CanEditTime}"
                                      Text="{Binding Exam.ScheduleChangeReason, UpdateSourceTrigger=PropertyChanged}"/>
                             <Border Height="1" Background="{DynamicResource Brush.Border}" Margin="0,4,0,14" />
                             <WrapPanel>
-                                <StackPanel Margin="0,0,48,8">
-                                    <Button Content="校验并生成说明" Style="{StaticResource ActionButton}" HorizontalAlignment="Left" Command="{Binding Exam.RefreshInstructionsCommand}"/>
-                                    <TextBlock Text="检查并预览考试说明，不会保存到服务器。" Style="{StaticResource CaptionText}" TextWrapping="NoWrap"/>
-                                </StackPanel>
-                                <StackPanel Margin="0,0,48,8">
-                                    <Button Content="保存考试设置" Style="{StaticResource PrimaryAction}" HorizontalAlignment="Left" Command="{Binding Exam.SaveCommand}"/>
-                                    <TextBlock Text="把本页填写的考试设置保存到服务器。" Style="{StaticResource CaptionText}" TextWrapping="NoWrap"/>
-                                </StackPanel>
-                                <StackPanel Margin="0,0,0,8">
-                                    <Button Content="重新从服务器读取当前考试" Style="{StaticResource ActionButton}" HorizontalAlignment="Left" Command="{Binding Exam.ReloadCommand}"/>
-                                    <TextBlock Text="读取已保存设置，覆盖本页未保存的修改。" Style="{StaticResource CaptionText}" TextWrapping="NoWrap"/>
-                                </StackPanel>
+                                <Button Content="校验并在本机生成说明" Style="{StaticResource ActionButton}" Command="{Binding Exam.RefreshInstructionsCommand}"/>
+                                <Button Content="保存考试设置至服务器" Style="{StaticResource PrimaryAction}" Command="{Binding Exam.SaveCommand}"/>
+                                <Button Content="重新从服务器读取当前考试" Style="{StaticResource ActionButton}" Command="{Binding Exam.ReloadCommand}"/>
                             </WrapPanel>
                             <TextBlock Text="{Binding Exam.Status}" Style="{StaticResource StatusLine}"/>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource CardGap}">
                         <StackPanel>
-                            <TextBlock Text="科目与题组" Style="{StaticResource CardHeading}" />
-                            <TextBlock Text="先在上表选中一个科目，再在下表编辑它的题组和计分规则。" Style="{StaticResource CardNote}" />
-                            <DataGrid Style="{StaticResource ExamSettingsGrid}" ItemsSource="{Binding Exam.Subjects}" SelectedItem="{Binding Exam.SelectedSubject}" IsEnabled="{Binding Exam.IsSettingsEditable}" IsReadOnly="False" MinHeight="150" MaxHeight="260" Margin="0,0,0,6">
+                            <TextBlock Text="科目与题组" Style="{StaticResource CardHeading}" Margin="0,0,0,12"/>
+                            <DataGrid x:Name="SubjectGrid" Style="{StaticResource ExamSettingsGrid}" ItemsSource="{Binding Exam.Subjects}" SelectedItem="{Binding Exam.SelectedSubject}"
+                                      BeginningEdit="OnSettingsBeginningEdit" GotKeyboardFocus="OnDraftFieldFocused"
+                                      IsEnabled="{Binding Exam.IsSettingsEditable}" IsReadOnly="False" MinHeight="150" MaxHeight="260" Margin="0,0,0,6">
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Visibility="Collapsed" IsReadOnly="True" Header="科目编号" Binding="{Binding SubjectId, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
-                                    <DataGridTextColumn Header="科目名称" Binding="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
-                                    <DataGridTextColumn Header="满分" Binding="{Binding MaxScore, UpdateSourceTrigger=PropertyChanged}" Width="120"/>
+                                    <DataGridTextColumn Header="科目名称" CellStyle="{StaticResource DraftNameCell}" Binding="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
+                                    <DataGridTextColumn Header="满分" CellStyle="{StaticResource DraftMaxCell}" Binding="{Binding MaxScore, UpdateSourceTrigger=PropertyChanged}" Width="120"/>
                                 </DataGrid.Columns>
                             </DataGrid>
                             <WrapPanel Margin="0,0,0,14">
-                                <Button Content="新增科目" Style="{StaticResource ActionButton}" Command="{Binding Exam.AddSubjectCommand}"/>
+                                <Button Content="新增科目" Style="{StaticResource ActionButton}" Command="{Binding Exam.AddSubjectCommand}" Click="OnAddSettingsRow"/>
                                 <Button Content="删除科目" Style="{StaticResource ActionButton}" Command="{Binding Exam.RemoveSubjectCommand}"/>
                             </WrapPanel>
-                            <DataGrid Style="{StaticResource ExamSettingsGrid}" ItemsSource="{Binding Exam.SelectedSubject.Groups}" SelectedItem="{Binding Exam.SelectedSubject.SelectedGroup}"
+                            <DataGrid x:Name="GroupGrid" Style="{StaticResource ExamSettingsGrid}" ItemsSource="{Binding Exam.SelectedSubject.Groups}" SelectedItem="{Binding Exam.SelectedSubject.SelectedGroup}"
+                                      BeginningEdit="OnSettingsBeginningEdit" GotKeyboardFocus="OnDraftFieldFocused"
                                       IsEnabled="{Binding Exam.IsSettingsEditable}" IsReadOnly="False" Height="180">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="题组名" Binding="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
-                                    <DataGridTemplateColumn Header="题型" Width="150">
+                                    <DataGridTextColumn Header="题组名" CellStyle="{StaticResource DraftNameCell}" Binding="{Binding Name, UpdateSourceTrigger=PropertyChanged}" Width="*"/>
+                                    <DataGridTemplateColumn Header="题型" CellStyle="{StaticResource DraftTypeCell}" Width="150">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate><TextBlock Text="{Binding TypeLabel}" VerticalAlignment="Center"/></DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
@@ -293,18 +370,22 @@
                                         </DataGridTemplateColumn.CellEditingTemplate>
                                     </DataGridTemplateColumn>
                                     <DataGridTextColumn Header="顺序" Binding="{Binding OrderText, UpdateSourceTrigger=PropertyChanged}" Width="80"/>
-                                    <DataGridTextColumn Header="题量" Binding="{Binding QuestionCountText, UpdateSourceTrigger=PropertyChanged}" Width="80"/>
-                                    <DataGridTextColumn Header="满分" Binding="{Binding MaxScore, UpdateSourceTrigger=PropertyChanged}" Width="100"/>
+                                    <DataGridTextColumn Header="题量" CellStyle="{StaticResource DraftCountCell}" Binding="{Binding QuestionCountText, UpdateSourceTrigger=PropertyChanged}" Width="80"/>
+                                    <DataGridTextColumn Header="满分" CellStyle="{StaticResource DraftMaxCell}" Binding="{Binding MaxScore, UpdateSourceTrigger=PropertyChanged}" Width="100"/>
                                 </DataGrid.Columns>
                             </DataGrid>
-                            <TextBlock Text="题组名、题型、顺序、题量和满分可直接在表格中编辑；选中题组后，在下方设置是否允许不作答和计分规则。" Style="{StaticResource CardNote}" Margin="0,10,0,10"/>
-                            <StackPanel IsEnabled="{Binding Exam.IsSettingsEditable}">
+                            <StackPanel x:Name="ScoreRules" IsEnabled="{Binding Exam.IsSettingsEditable}">
+                                <StackPanel.Style>
+                                    <Style TargetType="StackPanel">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding Exam.SelectedSubject.SelectedGroup.Type, FallbackValue=''}" Value="">
+                                                <Setter Property="Visibility" Value="Collapsed"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </StackPanel.Style>
                                 <StackPanel DataContext="{Binding Exam.SelectedSubject.SelectedGroup}">
-                                    <CheckBox Content="允许考生选择“不作答”" IsChecked="{Binding AllowAbstain}" Margin="0,8,0,14"/>
-                                    <TextBlock Style="{StaticResource CardNote}" TextWrapping="Wrap"
-                                               Text="{}计分规则支持整数、有限小数（如 0.5、-0.75）、{正确选项总数}、{选择的正确选项数}，以及 +、-、*、/ 和括号。先点击要编辑的计分框，再用下方按钮在光标处插入；括号按钮也可包住所选内容。"/>
-                                    <TextBlock Style="{StaticResource CardNote}" TextWrapping="Wrap"
-                                               Text="{}例如，选对但不全可填 {选择的正确选项数} * 0.5，表示每选对一个选项得 0.5 分。规则不能除以零，最终每题得分必须是有限小数。"/>
+                                    <CheckBox Content="允许考生选择“不作答”" IsChecked="{Binding AllowAbstain}" Margin="0,14,0,14"/>
                                     <StackPanel>
                                         <StackPanel.Style>
                                             <Style TargetType="StackPanel">
@@ -314,7 +395,7 @@
                                                 </Style.Triggers>
                                             </Style>
                                         </StackPanel.Style>
-                                        <TextBlock Text="计分规则（一个正确答案的试题）" Style="{StaticResource FormLabel}"/>
+                                        <TextBlock Text="计分规则（一个正确答案的试题）" Style="{StaticResource FormLabel}" Margin="0,0,0,5.5"/>
                                         <WrapPanel x:Name="OneCorrectScoreFields" GotKeyboardFocus="OnScoreFieldFocused" DataContextChanged="OnScoreFieldsDataContextChanged">
                                             <StackPanel Width="160" Margin="0,0,16,0">
                                                 <TextBlock Text="选对" Style="{StaticResource FormLabel}"/>
@@ -379,8 +460,12 @@
                                     </StackPanel>
                                 </StackPanel>
                             </StackPanel>
+                            <TextBlock Visibility="{Binding Visibility, ElementName=ScoreRules}" Style="{StaticResource CardNote}" TextWrapping="Wrap" LineHeight="22" Margin="0,0,0,3"
+                                       Text="{}计分规则支持整数、有限小数（如 0.5、-0.75）、{正确选项总数}、{选择的正确选项数}，以及 +、-、*、/ 和括号。"/>
+                            <TextBlock Visibility="{Binding Visibility, ElementName=ScoreRules}" Style="{StaticResource CardNote}" TextWrapping="Wrap" LineHeight="22" Margin="0"
+                                       Text="{}例如，选对但不全可填 {选择的正确选项数} * 0.5，表示每选对一个选项得 0.5 分。规则不能除以零，最终每题得分必须是有限小数。"/>
                             <WrapPanel Margin="0,12,0,0">
-                                <Button Content="新增题组" Style="{StaticResource ActionButton}" Command="{Binding Exam.AddGroupCommand}"/>
+                                <Button Content="新增题组" Style="{StaticResource ActionButton}" Command="{Binding Exam.AddGroupCommand}" Click="OnAddSettingsRow"/>
                                 <Button Content="删除题组" Style="{StaticResource ActionButton}" Command="{Binding Exam.RemoveGroupCommand}"/>
                             </WrapPanel>
                         </StackPanel>
@@ -391,15 +476,15 @@
                             <StackPanel>
                                 <TextBlock Text="校验结果" Style="{StaticResource CardHeading}"/>
                                 <Border Style="{StaticResource Hint}" Margin="0,10,0,0">
-                                    <TextBlock Text="{Binding Exam.ValidationSummary}" Style="{StaticResource BodyText}"/>
+                                    <TextBlock Text="{Binding Exam.ValidationSummary}" Style="{StaticResource BodyText}" LineHeight="23" />
                                 </Border>
                             </StackPanel>
                         </Border>
                         <Border Grid.Column="1" Style="{StaticResource Card}" Margin="8,0,0,0">
                             <StackPanel>
-                                <TextBlock Text="考试计分说明" Style="{StaticResource CardHeading}"/>
-                                <TextBlock Text="{Binding Exam.InstructionSourceText}" Style="{StaticResource CardNote}" TextWrapping="Wrap" Margin="0,10,0,0"/>
-                                <Border Style="{StaticResource Card}" Margin="0,8,0,0" Padding="10,8">
+                                <TextBlock Text="本次校验生成的考试计分说明" Style="{StaticResource CardHeading}"
+                                           ToolTip="{Binding Exam.InstructionSourceText}"/>
+                                <Border Style="{StaticResource Card}" Margin="0,10,0,0" Padding="10,8">
                                     <ScrollViewer Height="150" VerticalScrollBarVisibility="Auto" HorizontalScrollBarVisibility="Disabled">
                                         <ItemsControl ItemsSource="{Binding Exam.InstructionPreview}">
                                             <ItemsControl.ItemTemplate>
@@ -422,7 +507,7 @@
             <ScrollViewer Style="{StaticResource PageScroller}">
                 <StackPanel Style="{StaticResource PageBody}">
                     <HeaderedContentControl Style="{StaticResource PageHeading}" Header="试卷导入与发布"
-                        Content="选择当前考试的本地逐题目录或 ZIP；检查、逐题预览和明确确认后，才会正式发布。"/>
+                                            Tag="{StaticResource Icon.Document}" Margin="0,0,0,14"/>
                     <Border Style="{StaticResource CardGap}">
                         <StackPanel>
                             <TextBlock Text="当前考试" Style="{StaticResource FormLabel}"/>
@@ -433,22 +518,31 @@
                             </WrapPanel>
                             <TextBlock Text="试题包来源" Style="{StaticResource FormLabel}"/>
                             <TextBox Text="{Binding Import.SourcePath, Mode=OneWay}" Style="{StaticResource FormTextBox}" IsReadOnly="True"/>
-                            <Border Style="{StaticResource Hint}" Margin="0,0,0,14">
+                            <Border Style="{StaticResource Hint}" Background="{DynamicResource Brush.Primary.Soft}" Margin="0,0,0,14" Padding="14,10">
                                 <StackPanel>
-                                    <TextBlock Text="试题包需要哪些文件" Style="{StaticResource CardHeading}"/>
+                                    <StackPanel.Resources>
+                                        <Style TargetType="TextBlock" BasedOn="{StaticResource CaptionText}">
+                                            <Setter Property="Foreground" Value="{DynamicResource Brush.Primary.Hover}"/>
+                                            <Setter Property="LineHeight" Value="21"/>
+                                        </Style>
+                                        <Style x:Key="PackageFileName" TargetType="Run">
+                                            <Setter Property="Foreground" Value="{DynamicResource Brush.Primary.Pressed}"/>
+                                            <Setter Property="FontWeight" Value="SemiBold"/>
+                                        </Style>
+                                    </StackPanel.Resources>
+                                    <TextBlock Text="试题包需要哪些文件" Style="{StaticResource CardHeading}" Foreground="{DynamicResource Brush.Primary.Pressed}"/>
                                     <TextBlock Text="可选择文件夹或 ZIP。manifest.json 必须放在包的最外层，ZIP 中不要再套一层文件夹。清单和答案均使用 UTF-8 JSON。"
-                                               Style="{StaticResource CaptionText}" TextWrapping="Wrap" Margin="0,4,0,6"/>
-                                    <TextBlock Style="{StaticResource CaptionText}" TextWrapping="Wrap"><Run FontWeight="SemiBold">manifest.json</Run><Run>　清单，记录考试、科目、题组、题目和计分规则。</Run></TextBlock>
-                                    <TextBlock Style="{StaticResource CaptionText}" TextWrapping="Wrap"><Run FontWeight="SemiBold">逐题 .tex 文件</Run><Run>　每题一个，命名为“考试名称_题号.tex”，如“模拟考试_1.tex”；名称和题号须与清单一致，通常放在 questions/ 中。</Run></TextBlock>
-                                    <TextBlock Style="{StaticResource CaptionText}" TextWrapping="Wrap"><Run FontWeight="SemiBold">server-only/answer-key.json</Run><Run>　完整参考答案。</Run></TextBlock>
-                                    <TextBlock Style="{StaticResource CaptionText}" TextWrapping="Wrap"><Run FontWeight="SemiBold">styles/、figures/ 等资源目录</Run><Run>　题目用到的样式、图片及其他资源，按清单和 TeX 中的路径放齐。</Run></TextBlock>
-                                    <TextBlock Text="点击“检查并生成预览”会编译出逐题 PDF，无需提前提供 PDF。" Style="{StaticResource CaptionText}" TextWrapping="Wrap" Margin="0,6,0,0"/>
+                                               Margin="0,3,0,4"/>
+                                    <TextBlock><Run Style="{StaticResource PackageFileName}">manifest.json</Run><Run>　清单，记录考试、科目、题组、题目和计分规则。</Run></TextBlock>
+                                    <TextBlock><Run Style="{StaticResource PackageFileName}">逐题 .tex 文件</Run><Run>　每题一个，命名为“考试名称_题号.tex”，如“模拟考试_1.tex”；名称和题号须与清单一致，通常放在 questions/ 中。</Run></TextBlock>
+                                    <TextBlock><Run Style="{StaticResource PackageFileName}">server-only/answer-key.json</Run><Run>　完整参考答案。</Run></TextBlock>
+                                    <TextBlock><Run Style="{StaticResource PackageFileName}">styles/、figures/ 等资源目录</Run><Run>　题目用到的样式、图片及其他资源，按清单和 TeX 中的路径放齐。</Run></TextBlock>
                                 </StackPanel>
                             </Border>
-                            <TextBlock Text="本次修改备注（开考后修订必填，随版本一起记录）" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Text="备注（选填）" Style="{StaticResource FormLabel}" ToolTip="本次试题包修订的备注"/>
                             <TextBox Text="{Binding Import.PublishReason, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FormTextBox}" IsEnabled="{Binding Import.CanEditRevisionDetails}" />
-                            <TextBlock Text="变更题号（空格、逗号或顿号分隔；留空＝按内容自动算出。开考后修订会以这里声明的为准，服务器按内容核对，不一致会拒绝发布）"
-                                       Style="{StaticResource CardNote}" TextWrapping="Wrap"/>
+                            <TextBlock Text="变更题号（空格、逗号或顿号分隔；留空＝按内容自动算出）"
+                                       Style="{StaticResource FormLabel}" FontWeight="Bold" TextWrapping="Wrap"/>
                             <TextBox Text="{Binding Import.ChangedQuestionsText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FormTextBox}" IsEnabled="{Binding Import.CanEditRevisionDetails}" />
                             <WrapPanel>
                                 <Button Content="选择目录" Style="{StaticResource ActionButton}" Command="{Binding Import.SelectDirectoryCommand}"/>
@@ -457,8 +551,8 @@
                                 <Button Content="从服务器上下载已发布版本试卷材料" Style="{StaticResource ActionButton}" Command="{Binding Import.RetrieveMaterialsCommand}"/>
                                 <Button Content="取消当前操作" Style="{StaticResource ActionButton}" Command="{Binding Import.CancelCommand}"/>
                             </WrapPanel>
-                            <TextBlock Text="{Binding Import.ChangedQuestionsHint}" Style="{StaticResource CardNote}" TextWrapping="Wrap"/>
-                            <TextBlock Text="{Binding Import.Status}" Style="{StaticResource StatusLine}" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding Import.ChangedQuestionsHint}" Style="{StaticResource OptionalNote}" Margin="0,0,0,4" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding Import.Status}" Style="{StaticResource OptionalNote}" Margin="0" TextWrapping="Wrap"/>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource CardGap}">
@@ -480,21 +574,17 @@
                                 </DataGrid.Columns>
                             </DataGrid>
                             <WrapPanel>
-                                <Button Content="打开选中题目 PDF" Style="{StaticResource ActionButton}" Command="{Binding Import.OpenQuestionCommand}"/>
-                                <Button Content="确认并正式发布" Style="{StaticResource PrimaryAction}" Command="{Binding Import.PublishCommand}"/>
+                                <Button Content="打开选中题目 PDF" Style="{StaticResource ActionButton}" Margin="0,0,8,0" Command="{Binding Import.OpenQuestionCommand}"/>
+                                <Button Content="确认并正式发布" Style="{StaticResource PrimaryAction}" Margin="0" Command="{Binding Import.PublishCommand}"/>
                             </WrapPanel>
-                            <TextBlock Text="发布成功仅表示服务器整套试卷与答案规则已生效，不代表所有学生端均已更新。"
-                                       Style="{StaticResource CardNote}" TextWrapping="Wrap"/>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource CardGap}">
                         <StackPanel>
-                            <TextBlock Text="仅修改答案与计分规则" Style="{StaticResource CardHeading}"/>
-                            <TextBlock Text="不重新编译、不组包：从所选材料包读取清单与完整答案提交发布，服务器随后按新版本安排重算。重算期间旧报表不可查询或导出。"
-                                       Style="{StaticResource CardNote}" TextWrapping="Wrap"/>
+                            <TextBlock Text="仅修改答案与计分规则" Style="{StaticResource CardHeading}" Margin="0,0,0,10"/>
                             <TextBlock Text="材料包目录（含 manifest.json 与 server-only/answer-key.json）" Style="{StaticResource FormLabel}"/>
                             <TextBox Text="{Binding GradingRevision.PackagePath, Mode=OneWay}" Style="{StaticResource FormTextBox}" IsReadOnly="True"/>
-                            <TextBlock Text="本次修改备注（选填，随规则版本一起记录）" Style="{StaticResource FormLabel}"/>
+                            <TextBlock Text="备注（选填）" Style="{StaticResource FormLabel}" ToolTip="本次答案与计分规则修订的备注"/>
                             <TextBox Text="{Binding GradingRevision.Reason, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding GradingRevision.CanEditRevision}" Style="{StaticResource FormTextBox}"/>
                             <WrapPanel>
                                 <Button Content="选择材料包目录" Style="{StaticResource ActionButton}" Command="{Binding GradingRevision.SelectPackageCommand}"/>
@@ -510,9 +600,9 @@
                                     <DataGridTextColumn Header="满分" Binding="{Binding FullScore}" Width="*"/>
                                 </DataGrid.Columns>
                             </DataGrid>
-                            <TextBlock Text="{Binding GradingRevision.Status}" Style="{StaticResource StatusLine}" TextWrapping="Wrap"/>
-                            <TextBlock Text="{Binding GradingRevision.PublishedText}" Style="{StaticResource CardNote}" TextWrapping="Wrap"/>
-                            <TextBlock Text="{Binding GradingRevision.RecalculationText}" Style="{StaticResource CardNote}" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding GradingRevision.Status}" Style="{StaticResource OptionalNote}" Margin="0,0,0,4" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding GradingRevision.PublishedText}" Style="{StaticResource CardNote}" Margin="0,0,0,4" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding GradingRevision.RecalculationText}" Style="{StaticResource CardNote}" Margin="0" TextWrapping="Wrap"/>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource CardGap}">
@@ -537,15 +627,13 @@
         <TabItem Header="考生名单" Tag="{StaticResource Icon.Users}" IsEnabled="{Binding HasCurrentExam}">
             <ScrollViewer Style="{StaticResource PageScroller}">
                 <StackPanel Style="{StaticResource PageBody}">
-                    <HeaderedContentControl Style="{StaticResource PageHeading}" Header="考生名单" Tag="{StaticResource Icon.Users}"
-                                    Content="手工录入或从 Excel 整体导入考生；任一行有错误都会阻止整批导入。" />
+                    <HeaderedContentControl Style="{StaticResource PageHeading}" Header="考生名单" Tag="{StaticResource Icon.Users}" Margin="0,0,0,14" />
                     <Border Style="{StaticResource CardGap}">
                         <StackPanel>
-                            <DockPanel>
-                                <Button DockPanel.Dock="Right" Content="重新读取名册" Style="{StaticResource ActionButton}" Command="{Binding Roster.RefreshCommand}"/>
-                                <TextBlock Text="手工录入与 Excel 导入" Style="{StaticResource CardHeading}" />
+                            <DockPanel Margin="0,0,0,6">
+                                <Button DockPanel.Dock="Right" Content="重新读取名册" Style="{StaticResource ActionButton}" Margin="12,0,0,0" Command="{Binding Roster.RefreshCommand}"/>
+                                <TextBlock Text="手工录入与 Excel 导入" Style="{StaticResource CardHeading}" VerticalAlignment="Center" Margin="0" />
                             </DockPanel>
-                            <TextBlock Text="班级与准考证号均为纯数字文本，保留前导零。" Style="{StaticResource CardNote}" />
                             <Grid IsEnabled="{Binding Roster.CanEdit}">
                                 <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition/><ColumnDefinition/><ColumnDefinition Width="Auto"/></Grid.ColumnDefinitions>
                                 <StackPanel Grid.Column="0"><TextBlock Text="姓名" Style="{StaticResource FormLabel}"/><TextBox Style="{StaticResource FormTextBox}" Text="{Binding Roster.Name, UpdateSourceTrigger=PropertyChanged}"/></StackPanel>
@@ -564,9 +652,8 @@
                     </Border>
                     <Border Style="{StaticResource CardGap}">
                         <StackPanel>
-                            <TextBlock Text="导入预览" Style="{StaticResource CardHeading}" />
-                            <TextBlock Text="任一错误都会阻止整批导入；修正 Excel 后重新预览。" Style="{StaticResource CardNote}" />
-                            <DataGrid ItemsSource="{Binding Roster.PreviewRows}" Height="220">
+                            <TextBlock Text="导入预览" Style="{StaticResource CardHeading}" Margin="0,0,0,10" />
+                            <DataGrid ItemsSource="{Binding Roster.PreviewRows}" MaxHeight="220">
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="行" Binding="{Binding RowNumber}" Width="60"/><DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="*"/>
                                     <DataGridTextColumn Header="班级" Binding="{Binding ClassText}" Width="*"/><DataGridTextColumn Header="准考证号" Binding="{Binding AdmissionNo}" Width="*"/>
@@ -577,9 +664,8 @@
                     </Border>
                     <Border Style="{StaticResource Card}">
                         <StackPanel>
-                            <TextBlock Text="已录入的考生" Style="{StaticResource CardHeading}" />
-                            <TextBlock Text="以下记录来自当前考试的服务器名册。选中考生后可在上方修改未使用的身份；已准备入场或参加考试的记录不可删除或更换。" Style="{StaticResource CardNote}" />
-                            <WrapPanel Margin="0,0,0,8">
+                            <TextBlock Text="已录入的考生" Style="{StaticResource CardHeading}" Margin="0,0,0,10" />
+                            <WrapPanel Margin="0,0,0,2">
                                 <Button Content="保存选中考生的修改" Style="{StaticResource ActionButton}" Command="{Binding Roster.UpdateSelectedCommand}"/>
                                 <Button Content="删除选中考生" Style="{StaticResource ActionButton}" Command="{Binding Roster.DeleteSelectedCommand}"/>
                             </WrapPanel>
@@ -596,22 +682,24 @@
         <TabItem Header="考试监控" Tag="{StaticResource Icon.Monitor}" IsEnabled="{Binding HasCurrentExam}" IsSelected="{Binding Monitoring.IsPageActive, Mode=TwoWay}">
             <ScrollViewer Style="{StaticResource PageScroller}">
                 <StackPanel Style="{StaticResource PageBody}">
-                    <HeaderedContentControl Style="{StaticResource PageHeading}" Header="考试监控" Tag="{StaticResource Icon.Monitor}"
-                                    Content="查看考生在线、作答和答卷回收的权威状态，处理多设备冲突、请求补传和重发考试指令。" />
+                    <StackPanel.Resources>
+                        <Style x:Key="MonitoringHeader" TargetType="DockPanel">
+                            <Setter Property="MinHeight" Value="{DynamicResource Control.Height}"/>
+                            <Setter Property="Margin" Value="0,0,0,10"/>
+                        </Style>
+                    </StackPanel.Resources>
+                    <HeaderedContentControl Style="{StaticResource PageHeading}" Header="考试监控" Tag="{StaticResource Icon.Monitor}" Margin="0,0,0,14" />
                     <Border Style="{StaticResource CardGap}">
                         <StackPanel>
-                            <DockPanel>
+                            <DockPanel Style="{StaticResource MonitoringHeader}">
                                 <Button DockPanel.Dock="Right" Content="刷新" Style="{StaticResource Btn.Primary}" MinWidth="108" Margin="0" VerticalAlignment="Top" Command="{Binding Monitoring.LoadCommand}"/>
                                 <Button DockPanel.Dock="Right" Content="导出实际参加考试名单" Style="{StaticResource Btn.Secondary}"
                                         Margin="0,0,10,0" Padding="16,0" VerticalAlignment="Top"
                                         ToolTip="将本场实际参加考试的所有考生导出到 Excel，不受下方筛选条件影响。"
                                         Command="{Binding Monitoring.ExportAttendanceCommand}"/>
-                                <StackPanel>
-                                    <TextBlock Text="考生参加考试与在线状态" Style="{StaticResource CardHeading}" />
-                                    <TextBlock Text="本页每 0.75 秒刷新，离线考生仍计入实际参加考试人数。导出的 Excel 包含本场实际参加考试的所有考生，不受筛选影响。" Style="{StaticResource CardNote}" />
-                                </StackPanel>
+                                <TextBlock Text="考生状态" Style="{StaticResource CardHeading}" VerticalAlignment="Center" Margin="0" />
                             </DockPanel>
-                            <WrapPanel Margin="0,8,0,8">
+                            <WrapPanel>
                                 <StackPanel Margin="0,0,12,8">
                                     <TextBlock Text="试场" Style="{StaticResource FormLabel}"/>
                                     <ComboBox Width="150" ItemsSource="{Binding Monitoring.RoomGroupOptions}" SelectedItem="{Binding Monitoring.RoomGroupFilter, Mode=TwoWay}"/>
@@ -637,12 +725,15 @@
                                     <Button Content="清除筛选" Style="{StaticResource ActionButton}" Margin="0" VerticalAlignment="Center" Command="{Binding Monitoring.ClearFiltersCommand}"/>
                                 </StackPanel>
                             </WrapPanel>
-                            <WrapPanel>
-                                <TextBlock Text="{Binding Monitoring.CountsText}" Style="{StaticResource MonitoringNote}" FontWeight="SemiBold" Margin="0,0,24,10" />
-                                <TextBlock Text="{Binding Monitoring.AsOfText}" Style="{StaticResource MonitoringNote}" />
+                            <WrapPanel VerticalAlignment="Center">
+                                <Border Background="{DynamicResource Brush.Primary.Soft}" CornerRadius="6" Padding="12,6" Margin="0,0,16,10">
+                                    <TextBlock Text="{Binding Monitoring.CountsText}" Style="{StaticResource OptionalNote}" FontSize="14"
+                                               Foreground="{DynamicResource Brush.Primary.Pressed}" FontWeight="SemiBold" Margin="0"/>
+                                </Border>
+                                <TextBlock Text="{Binding Monitoring.AsOfText}" Style="{StaticResource OptionalNote}" VerticalAlignment="Center"/>
                             </WrapPanel>
-                            <TextBlock Text="{Binding Monitoring.RefreshNote}" Style="{StaticResource MonitoringNote}" TextWrapping="Wrap" />
-                            <TextBlock Text="{Binding Monitoring.Status}" Style="{StaticResource MonitoringNote}" TextWrapping="Wrap"/>
+                            <TextBlock Text="{Binding Monitoring.RefreshNote}" Style="{StaticResource OptionalNote}" TextWrapping="Wrap" />
+                            <TextBlock Text="{Binding Monitoring.Status}" Style="{StaticResource OptionalNote}" TextWrapping="Wrap"/>
                             <DataGrid ItemsSource="{Binding Monitoring.FilteredRows}" SelectedItem="{Binding Monitoring.SelectedTableRow, Mode=TwoWay}"
                                 SelectionMode="Single" SelectionUnit="FullRow" HorizontalScrollBarVisibility="Auto" Height="300" IsReadOnly="True">
                                 <DataGrid.Columns>
@@ -651,7 +742,7 @@
                                     <DataGridTextColumn Header="准考证号" Binding="{Binding AdmissionNo}" Width="SizeToCells" MinWidth="140"/>
                                     <DataGridTextColumn Header="学生端编号" Binding="{Binding ClientNumber}" Width="SizeToCells" MinWidth="150"/>
                                     <DataGridTextColumn Header="试场" Binding="{Binding RoomGroup}" Width="130"/>
-                                    <DataGridTextColumn Header="业务状态" Binding="{Binding BusinessState}" Width="80"/>
+                                    <DataGridTextColumn Header="考试状态" Binding="{Binding BusinessState}" Width="80"/>
                                     <DataGridTextColumn Header="设备冲突" Binding="{Binding DeviceConflictText}" Width="80"/>
                                     <DataGridTextColumn Header="连接状态" Binding="{Binding ConnectionState}" Width="80"/>
                                     <DataGridTextColumn Header="当前页面" Binding="{Binding Page}" Width="SizeToCells" MinWidth="150"/>
@@ -667,44 +758,62 @@
                             </DataGrid>
                             <Button Content="查看选中考生的答案" Command="{Binding Monitoring.LoadAnswersCommand}"
                                     Style="{StaticResource ActionButton}" HorizontalAlignment="Left" Margin="0,8,0,0"/>
-                            <TextBlock Text="{Binding Monitoring.SelectedAnswersText}" TextWrapping="Wrap" Style="{StaticResource CaptionText}"/>
+                            <TextBlock Text="{Binding Monitoring.SelectedAnswersText}" Style="{StaticResource OptionalNote}" Margin="0,10,0,0"/>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource CardGap}">
                         <StackPanel>
-                            <DockPanel>
-                                <Button DockPanel.Dock="Right" Content="请求补传（重发结束指令）" Style="{StaticResource ActionButton}" Margin="0" Command="{Binding Monitoring.RequestReuploadCommand}"/>
-                                <StackPanel>
-                                    <TextBlock Text="未回收名单" Style="{StaticResource CardHeading}"/>
-                                    <TextBlock Text="服务器还没有持久化回执的考生。选中一名考生后请求补传，只会重发其仍可重发的结束指令；已确认或已拒绝的指令不会重复发送。" Style="{StaticResource CardNote}"/>
-                                </StackPanel>
+                            <DockPanel Style="{StaticResource MonitoringHeader}">
+                                <Button DockPanel.Dock="Right" Content="向名单内所有考生重发开始指令" Style="{StaticResource ActionButton}" Margin="0" VerticalAlignment="Center"
+                                        Command="{Binding Monitoring.ResendStartCommand}"/>
+                                <TextBlock Text="未开始答题名单" Style="{StaticResource CardHeading}" Margin="0" VerticalAlignment="Center"
+                                           ToolTip="含正在答题但尚未确认执行开始指令的考生。"/>
                             </DockPanel>
-                            <DataGrid ItemsSource="{Binding Monitoring.UncollectedRows}" SelectedItem="{Binding Monitoring.SelectedUncollectedRow, Mode=TwoWay}"
-                                SelectionMode="Single" SelectionUnit="FullRow" HorizontalScrollBarVisibility="Auto" Height="150" IsReadOnly="True">
+                            <DataGrid ItemsSource="{Binding Monitoring.PendingStartRows}" SelectedItem="{Binding Monitoring.SelectedPendingStartRow, Mode=TwoWay}"
+                                SelectionMode="Single" SelectionUnit="FullRow" HorizontalScrollBarVisibility="Auto" MinHeight="150" MaxHeight="164" IsReadOnly="True">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="100"/>
-                                    <DataGridTextColumn Header="班级" Binding="{Binding ClassText}" Width="70"/>
+                                    <DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="100" MinWidth="100"/>
+                                    <DataGridTextColumn Header="班级" Binding="{Binding ClassText}" Width="70" MinWidth="62"/>
                                     <DataGridTextColumn Header="准考证号" Binding="{Binding AdmissionNo}" Width="SizeToCells" MinWidth="140"/>
                                     <DataGridTextColumn Header="学生端编号" Binding="{Binding ClientNumber}" Width="SizeToCells" MinWidth="150"/>
-                                    <DataGridTextColumn Header="试场" Binding="{Binding RoomGroup}" Width="130"/>
-                                    <DataGridTextColumn Header="业务状态" Binding="{Binding BusinessState}" Width="80"/>
-                                    <DataGridTextColumn Header="连接状态" Binding="{Binding ConnectionState}" Width="80"/>
-                                    <DataGridTextColumn Header="最后通信" Binding="{Binding LastCommunicationText}" Width="SizeToCells" MinWidth="210"/>
+                                    <DataGridTextColumn Header="试场" Binding="{Binding RoomGroup}" Width="130" MinWidth="110"/>
+                                    <DataGridTextColumn Header="考试状态" Binding="{Binding BusinessState}" Width="86" MinWidth="86"/>
+                                    <DataGridTextColumn Header="连接状态" Binding="{Binding ConnectionState}" Width="86" MinWidth="86"/>
+                                    <DataGridTextColumn Header="最后通信" Binding="{Binding LastCommunicationText}" Width="*" MinWidth="180"/>
                                 </DataGrid.Columns>
                             </DataGrid>
                         </StackPanel>
                     </Border>
                     <Border Style="{StaticResource CardGap}">
                         <StackPanel>
-                            <DockPanel>
-                                <Button DockPanel.Dock="Right" Content="查询收齐记录" Style="{StaticResource ActionButton}" Margin="0" Command="{Binding Monitoring.RefreshCollectionEventsCommand}"/>
-                                <StackPanel>
-                                    <TextBlock Text="答卷收齐记录" Style="{StaticResource CardHeading}"/>
-                                    <TextBlock Text="连接期间每 1 秒自动补取一次：离开本页也会继续提醒，重开页面和断线后按名单版本补齐历史。" Style="{StaticResource CardNote}" />
-                                </StackPanel>
+                            <DockPanel Style="{StaticResource MonitoringHeader}">
+                                <Button DockPanel.Dock="Right" Content="向名单内所有考生请求补传（重发结束指令）" Style="{StaticResource ActionButton}" Margin="0" VerticalAlignment="Center"
+                                        Command="{Binding Monitoring.RequestReuploadCommand}"/>
+                                <TextBlock Text="未回收名单" Style="{StaticResource CardHeading}" Margin="0" VerticalAlignment="Center"/>
                             </DockPanel>
-                            <TextBlock Text="{Binding Monitoring.CollectionStatus}" Style="{StaticResource CaptionText}" Margin="0,0,0,8"/>
-                            <DataGrid ItemsSource="{Binding Monitoring.CollectionEvents}" Height="145" IsReadOnly="True">
+                            <DataGrid ItemsSource="{Binding Monitoring.UncollectedRows}" SelectedItem="{Binding Monitoring.SelectedUncollectedRow, Mode=TwoWay}"
+                                SelectionMode="Single" SelectionUnit="FullRow" HorizontalScrollBarVisibility="Auto" MinHeight="150" MaxHeight="164" IsReadOnly="True">
+                                <DataGrid.Columns>
+                                    <DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="100" MinWidth="100"/>
+                                    <DataGridTextColumn Header="班级" Binding="{Binding ClassText}" Width="70" MinWidth="62"/>
+                                    <DataGridTextColumn Header="准考证号" Binding="{Binding AdmissionNo}" Width="SizeToCells" MinWidth="140"/>
+                                    <DataGridTextColumn Header="学生端编号" Binding="{Binding ClientNumber}" Width="SizeToCells" MinWidth="150"/>
+                                    <DataGridTextColumn Header="试场" Binding="{Binding RoomGroup}" Width="130" MinWidth="110"/>
+                                    <DataGridTextColumn Header="考试状态" Binding="{Binding BusinessState}" Width="86" MinWidth="86"/>
+                                    <DataGridTextColumn Header="连接状态" Binding="{Binding ConnectionState}" Width="86" MinWidth="86"/>
+                                    <DataGridTextColumn Header="最后通信" Binding="{Binding LastCommunicationText}" Width="*" MinWidth="180"/>
+                                </DataGrid.Columns>
+                            </DataGrid>
+                        </StackPanel>
+                    </Border>
+                    <Border Style="{StaticResource CardGap}">
+                        <StackPanel>
+                            <DockPanel Style="{StaticResource MonitoringHeader}" Margin="0">
+                                <Button DockPanel.Dock="Right" Content="查询收齐记录" Style="{StaticResource ActionButton}" Margin="0" VerticalAlignment="Center" Command="{Binding Monitoring.RefreshCollectionEventsCommand}"/>
+                                <TextBlock Text="答卷收齐记录" Style="{StaticResource CardHeading}" Margin="0" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <TextBlock Text="{Binding Monitoring.CollectionStatus}" Style="{StaticResource OptionalNote}" Margin="0,2,0,0"/>
+                            <DataGrid ItemsSource="{Binding Monitoring.CollectionEvents}" Height="145" IsReadOnly="True" Margin="0,10,0,0">
                                 <DataGrid.Columns>
                                     <DataGridTextColumn Header="实际参加考试人数" Binding="{Binding ParticipantCount}" Width="140"/>
                                     <DataGridTextColumn Header="收齐时间" Binding="{Binding CompletedAt, StringFormat=yyyy-MM-dd HH:mm:ss}" Width="2*"/>
@@ -712,42 +821,31 @@
                             </DataGrid>
                         </StackPanel>
                     </Border>
-                    <Grid>
-                        <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="Auto"/></Grid.RowDefinitions>
-                        <Border Grid.Row="0" Style="{StaticResource Card}" Margin="0,0,0,12">
+                    <Border Style="{StaticResource Card}">
                             <StackPanel>
-                                <TextBlock Text="多设备冲突处理" Style="{StaticResource CardHeading}" />
-                                <TextBlock Text="同一考生从两台设备进入时，先在上表选中该考生，核对两台设备的编号、试场、连接与答题进度，再选择保留哪一台继续答题。" Style="{StaticResource CardNote}" />
-                                <DataGrid ItemsSource="{Binding Monitoring.SelectedConflictDevices}" SelectedItem="{Binding Monitoring.SelectedConflictDevice}" Height="120" IsReadOnly="True">
+                                <DockPanel Style="{StaticResource MonitoringHeader}" Margin="0">
+                                    <TextBlock Text="多设备冲突处理" Style="{StaticResource CardHeading}" Margin="0" VerticalAlignment="Center"/>
+                                </DockPanel>
+                                <TextBlock Text="同一考生从两台设备进入时，先在上方名单中选中考生，核对设备编号、试场、连接和答题进度，再选择保留哪一台。" Style="{StaticResource OptionalNote}" Margin="0,2,0,0"/>
+                                <DataGrid ItemsSource="{Binding Monitoring.SelectedConflictDevices}" SelectedItem="{Binding Monitoring.SelectedConflictDevice}" Height="130" IsReadOnly="True" Margin="0,10,0,0">
                                     <DataGrid.Columns>
-                                        <DataGridTextColumn Header="学生端编号" Binding="{Binding ClientNumber}" Width="120"/>
-                                        <DataGridTextColumn Header="试场" Binding="{Binding RoomGroupName}" Width="130"/>
-                                        <DataGridTextColumn Header="授权" Binding="{Binding AuthorizationText}" Width="90"/>
-                                        <DataGridTextColumn Header="连接状态" Binding="{Binding ConnectionState}" Width="80"/>
-                                        <DataGridTextColumn Header="最后通信" Binding="{Binding LastCommunicationText}" Width="190"/>
-                                        <DataGridTextColumn Header="最后保存答案" Binding="{Binding LastSyncedText}" Width="190"/>
+                                        <DataGridTextColumn Header="学生端编号" Binding="{Binding ClientNumber}" Width="130" MinWidth="130"/>
+                                        <DataGridTextColumn Header="试场" Binding="{Binding RoomGroupName}" Width="130" MinWidth="110"/>
+                                        <DataGridTextColumn Header="授权" Binding="{Binding AuthorizationText}" Width="90" MinWidth="86"/>
+                                        <DataGridTextColumn Header="连接状态" Binding="{Binding ConnectionState}" Width="86" MinWidth="86"/>
+                                        <DataGridTextColumn Header="最后通信" Binding="{Binding LastCommunicationText}" Width="190" MinWidth="180"/>
+                                        <DataGridTextColumn Header="最后保存答案" Binding="{Binding LastSyncedText}" Width="190" MinWidth="180"/>
                                         <DataGridTextColumn Header="答题进度" Binding="{Binding ProgressText}" Width="*" MinWidth="180"/>
                                     </DataGrid.Columns>
                                 </DataGrid>
                                 <Expander Header="排查详情" Margin="0,6,0,0">
                                     <TextBlock Text="{Binding Monitoring.SelectedConflictDevice.DiagnosticText}" Style="{StaticResource CardNote}"/>
                                 </Expander>
-                                <TextBlock Text="选中要保留的设备后确认，可填写备注，备注会写入操作记录。" Style="{StaticResource CardNote}" Margin="0,8,0,0"/>
-                                <TextBlock Text="备注（可不填）" Style="{StaticResource FormLabel}"/>
+                                <TextBlock Text="备注（选填）" Style="{StaticResource FormLabel}" Margin="0,10,0,6"/>
                                 <TextBox Style="{StaticResource FormTextBox}" Margin="0,0,0,12" Text="{Binding Monitoring.DecisionReason}" ToolTip="可填写保留该设备的备注，也可留空"/>
                                 <Button Content="确认保留该设备" Style="{StaticResource Btn.Danger}" HorizontalAlignment="Left" MinWidth="120" Padding="14,0" Command="{Binding Monitoring.DecideDeviceCommand}"/>
                             </StackPanel>
-                        </Border>
-                        <Border Grid.Row="1" Style="{StaticResource Card}">
-                            <StackPanel>
-                                <TextBlock Text="重发考试指令" Style="{StaticResource CardHeading}" />
-                                <TextBlock Text="考生没有收到开始或结束指令时重发。先在上表选中该考生，再按名称选择要重发的指令。" Style="{StaticResource CardNote}" />
-                                <TextBlock Text="可重发的指令（按名称选择）" Style="{StaticResource FormLabel}"/>
-                                <ComboBox ItemsSource="{Binding Monitoring.SelectedCommands}" SelectedItem="{Binding Monitoring.SelectedCommand}" DisplayMemberPath="DisplayText" Height="32" Margin="0,0,0,12"/>
-                                <Button Content="重发指令" Style="{StaticResource Btn.Primary}" HorizontalAlignment="Left" MinWidth="96" Command="{Binding Monitoring.ResendCommand}"/>
-                            </StackPanel>
-                        </Border>
-                    </Grid>
+                    </Border>
                 </StackPanel>
             </ScrollViewer>
         </TabItem>
@@ -760,15 +858,14 @@
         <TabItem Header="隐藏的考试" Tag="{StaticResource Icon.Layers}" IsEnabled="{Binding Connection.IsConnected}">
             <ScrollViewer Style="{StaticResource PageScroller}">
                 <StackPanel Style="{StaticResource PageBody}">
-                    <DockPanel Margin="0,0,0,20">
+                    <DockPanel Margin="0,0,0,12">
                         <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center">
                             <Button Content="刷新" Style="{StaticResource ActionButton}" Margin="0,0,8,0" Command="{Binding Home.RefreshCommand}"/>
                             <Button Content="返回全部考试" Style="{StaticResource PrimaryAction}" Margin="0" Command="{Binding BackToHomeCommand}"/>
                         </StackPanel>
-                        <HeaderedContentControl Style="{StaticResource PageHeading}" Header="隐藏的考试" Tag="{StaticResource Icon.Layers}" Margin="0"
-                                                Content="点击卡片继续管理考试，或按隐藏范围取消隐藏。"/>
+                        <HeaderedContentControl Style="{StaticResource PageHeading}" Header="隐藏的考试" Tag="{StaticResource Icon.Layers}" Margin="0" />
                     </DockPanel>
-                    <TextBlock Text="{Binding Home.Status}" Style="{StaticResource CaptionText}" Margin="0,0,0,12"/>
+                    <TextBlock Text="{Binding Home.Status}" Style="{StaticResource OptionalNote}"/>
                     <TextBlock Text="暂无隐藏的考试。">
                         <TextBlock.Style>
                             <Style TargetType="TextBlock" BasedOn="{StaticResource CaptionText}">
@@ -789,12 +886,10 @@
         <TabItem Header="设备与试场" Tag="{StaticResource Icon.Device}" IsEnabled="{Binding Connection.IsConnected}">
             <ScrollViewer Style="{StaticResource PageScroller}">
                 <StackPanel Style="{StaticResource PageBody}">
-                    <HeaderedContentControl Style="{StaticResource PageHeading}" Header="设备与试场" Tag="{StaticResource Icon.Device}"
-                        Content="查看已连接的学生端、当前考生与连接情况；试场和转组记录保存在服务器。"/>
+                    <HeaderedContentControl Style="{StaticResource PageHeading}" Header="设备与试场" Tag="{StaticResource Icon.Device}" Margin="0,0,0,14" />
                     <Border Style="{StaticResource CardGap}">
                         <StackPanel>
-                            <TextBlock Text="设备目录" Style="{StaticResource CardHeading}"/>
-                            <TextBlock Text="按学生端编号、姓名、班级或准考证号查询；在线状态与当前业务页面分别显示。页面打开时自动刷新，也可手动刷新。" Style="{StaticResource CardNote}"/>
+                            <TextBlock Text="设备目录" Style="{StaticResource CardHeading}" Margin="0,0,0,10"/>
                             <WrapPanel>
                                 <StackPanel Width="270" Margin="0,0,12,0">
                                     <TextBlock Text="学生端编号或考生信息" Style="{StaticResource FormLabel}"/>
@@ -812,8 +907,25 @@
                             <DataGrid ItemsSource="{Binding Activation.Devices}" SelectedItem="{Binding Activation.SelectedDevice}" IsReadOnly="False"
                                 Height="270" HorizontalScrollBarVisibility="Auto" CanUserAddRows="False" CanUserDeleteRows="False"
                                 SelectionMode="Single" SelectionUnit="FullRow">
+                                <DataGrid.RowStyle>
+                                    <Style TargetType="DataGridRow">
+                                        <EventSetter Event="PreviewMouseLeftButtonDown" Handler="OnDeviceRowPressed"/>
+                                    </Style>
+                                </DataGrid.RowStyle>
+                                <DataGrid.CellStyle>
+                                    <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+                                        <Style.Triggers>
+                                            <DataTrigger Binding="{Binding IsSelected}" Value="True">
+                                                <Setter Property="Background" Value="{DynamicResource Brush.Primary.Soft}"/>
+                                            </DataTrigger>
+                                            <DataTrigger Binding="{Binding IsSelected}" Value="False">
+                                                <Setter Property="Background" Value="Transparent"/>
+                                            </DataTrigger>
+                                        </Style.Triggers>
+                                    </Style>
+                                </DataGrid.CellStyle>
                                 <DataGrid.Columns>
-                                    <DataGridTemplateColumn Header="选择" Width="52" IsReadOnly="True">
+                                    <DataGridTemplateColumn Header="选择" Width="58" MinWidth="58" IsReadOnly="True">
                                         <DataGridTemplateColumn.CellTemplate>
                                             <DataTemplate>
                                                 <CheckBox IsChecked="{Binding IsSelected, Mode=TwoWay, UpdateSourceTrigger=PropertyChanged}"
@@ -822,14 +934,14 @@
                                             </DataTemplate>
                                         </DataGridTemplateColumn.CellTemplate>
                                     </DataGridTemplateColumn>
-                                    <DataGridTextColumn Header="学生端编号" Binding="{Binding ClientNumber}" Width="170" IsReadOnly="True"/>
-                                    <DataGridTextColumn Header="试场" Binding="{Binding RoomGroupName}" Width="130" IsReadOnly="True"/>
-                                    <DataGridTextColumn Header="连接状态" Binding="{Binding ConnectionStatus}" Width="90" IsReadOnly="True"/>
-                                    <DataGridTextColumn Header="当前考生" Binding="{Binding Candidate}" Width="96" IsReadOnly="True"/>
-                                    <DataGridTextColumn Header="班级" Binding="{Binding ClassText}" Width="60" IsReadOnly="True"/>
-                                    <DataGridTextColumn Header="准考证号" Binding="{Binding AdmissionNo}" Width="170" IsReadOnly="True"/>
-                                    <DataGridTextColumn Header="考试" Binding="{Binding ExamName}" Width="*" MinWidth="215" IsReadOnly="True"/>
-                                    <DataGridTextColumn Header="当前页面" Binding="{Binding Page}" Width="110" IsReadOnly="True"/>
+                                    <DataGridTextColumn Header="学生端编号" Binding="{Binding ClientNumber}" Width="136" MinWidth="136" IsReadOnly="True"/>
+                                    <DataGridTextColumn Header="试场" Binding="{Binding RoomGroupName}" Width="110" MinWidth="100" IsReadOnly="True"/>
+                                    <DataGridTextColumn Header="连接状态" Binding="{Binding ConnectionStatus}" Width="90" MinWidth="86" IsReadOnly="True"/>
+                                    <DataGridTextColumn Header="当前考生" Binding="{Binding Candidate}" Width="100" MinWidth="100" IsReadOnly="True"/>
+                                    <DataGridTextColumn Header="班级" Binding="{Binding ClassText}" Width="60" MinWidth="58" IsReadOnly="True"/>
+                                    <DataGridTextColumn Header="准考证号" Binding="{Binding AdmissionNo}" Width="136" MinWidth="136" IsReadOnly="True"/>
+                                    <DataGridTextColumn Header="考试" Binding="{Binding ExamName}" Width="*" MinWidth="132" IsReadOnly="True"/>
+                                    <DataGridTextColumn Header="当前页面" Binding="{Binding Page}" Width="100" MinWidth="100" IsReadOnly="True"/>
                                     <DataGridTextColumn Header="最后有效通信" Binding="{Binding LastSeen}" Width="140" MinWidth="140" IsReadOnly="True"/>
                                 </DataGrid.Columns>
                             </DataGrid>
@@ -840,17 +952,13 @@
                                     DisplayMemberPath="Name" Width="190" Margin="0,0,12,10"/>
                                 <Button Content="转入所选试场" Style="{StaticResource PrimaryAction}" Command="{Binding Activation.MoveDevicesCommand}"/>
                             </WrapPanel>
-                            <TextBlock Text="勾选复选框时，转移所有勾选的设备；没有勾选时，只转移表格中高亮选中的一台设备。" Style="{StaticResource CaptionText}"/>
-                            <TextBlock Text="多台设备一起转组时，任一台未能转入，整批保持原试场。" Style="{StaticResource CaptionText}"/>
-                            <TextBlock Text="{Binding Activation.Status}" Style="{StaticResource StatusLine}"/>
+                            <TextBlock Text="{Binding Activation.Status}" Style="{StaticResource OptionalNote}" Margin="0" TextWrapping="Wrap"/>
                             <Border Height="1" Background="{DynamicResource Brush.Border}" Margin="0,14"/>
                             <DockPanel Margin="0,0,0,12">
                                 <Button DockPanel.Dock="Right" Content="查看设备变更试场历史" Style="{StaticResource ActionButton}"
                                         Margin="0" VerticalAlignment="Center" Command="{Binding Activation.DeviceHistoryCommand}"/>
-                                <StackPanel Margin="0,0,16,0">
-                                    <TextBlock Text="设备变更试场历史" Style="{StaticResource CardHeading}" Margin="0"/>
-                                    <TextBlock Text="可查询上表中选中设备的变更试场历史" Style="{StaticResource CardNote}" Margin="0,4,0,0"/>
-                                </StackPanel>
+                                <TextBlock Text="设备变更试场历史（在上表中选中设备查询）" Style="{StaticResource CardHeading}"
+                                           Margin="0,0,16,0" VerticalAlignment="Center" TextWrapping="Wrap"/>
                             </DockPanel>
                             <DataGrid ItemsSource="{Binding Activation.DeviceHistory}" Height="160" IsReadOnly="True">
                                 <DataGrid.Columns>
@@ -865,35 +973,33 @@
                     </Border>
                     <Border Style="{StaticResource CardGap}">
                         <StackPanel>
-                            <TextBlock Text="试场列表" Style="{StaticResource CardHeading}"/>
-                            <TextBlock Text="同一服务器上同一设备的试场归属与具体考试无关；删除时由服务器检查所有设备，非空试场不能删除。" Style="{StaticResource CardNote}"/>
-                            <Grid>
-                                <Grid.ColumnDefinitions><ColumnDefinition/><ColumnDefinition Width="24"/><ColumnDefinition/></Grid.ColumnDefinitions>
-                                <StackPanel>
-                                    <TextBlock Text="新试场名称" Style="{StaticResource FormLabel}"/>
-                                    <DockPanel>
-                                        <Button DockPanel.Dock="Right" Content="新增" Style="{StaticResource ActionButton}" Margin="12,0,0,0" VerticalAlignment="Top" Command="{Binding Activation.AddGroupCommand}"/>
-                                        <TextBox Text="{Binding Activation.NewGroupName, UpdateSourceTrigger=PropertyChanged}"/>
-                                    </DockPanel>
-                                </StackPanel>
-                                <StackPanel Grid.Column="2">
-                                    <TextBlock Text="选中试场的新名称" Style="{StaticResource FormLabel}"/>
-                                    <DockPanel>
-                                        <Button DockPanel.Dock="Right" Content="重命名" Style="{StaticResource ActionButton}" Margin="12,0,0,0" VerticalAlignment="Top" Command="{Binding Activation.RenameGroupCommand}"/>
-                                        <TextBox Text="{Binding Activation.SelectedGroupName, UpdateSourceTrigger=PropertyChanged}"/>
-                                    </DockPanel>
-                                </StackPanel>
-                            </Grid>
-                            <DataGrid ItemsSource="{Binding Activation.Groups}" SelectedItem="{Binding Activation.SelectedGroup}" Height="170" Margin="0,10,0,8" IsReadOnly="True">
+                            <DockPanel Margin="0,0,0,12">
+                                <Button DockPanel.Dock="Right" Content="删除选中的空试场" Style="{StaticResource Btn.Danger}"
+                                        Margin="10,0,0,0" Command="{Binding Activation.RemoveGroupCommand}"/>
+                                <Button DockPanel.Dock="Right" Content="新增试场" Style="{StaticResource PrimaryAction}"
+                                        Margin="0" IsEnabled="{Binding Activation.CanEditDirectory}" Click="OnAddRoom"/>
+                                <TextBlock Text="试场列表" Style="{StaticResource CardHeading}" Margin="0" VerticalAlignment="Center"/>
+                            </DockPanel>
+                            <DataGrid x:Name="RoomGrid" Style="{StaticResource ExamSettingsGrid}" ItemsSource="{Binding Activation.Groups}"
+                                      SelectedItem="{Binding Activation.SelectedGroup}" IsEnabled="{Binding Activation.CanEditDirectory}"
+                                      Height="182" RowHeight="40" IsReadOnly="True">
                                 <DataGrid.Columns>
-                                    <DataGridTextColumn Header="试场名称" Binding="{Binding Name}" Width="*"/>
+                                    <DataGridTemplateColumn Header="试场名称（双击可修改）" Width="*">
+                                        <DataGridTemplateColumn.CellTemplate>
+                                            <DataTemplate>
+                                                <TextBox x:Name="RoomNameEditor" Text="{Binding EditName, UpdateSourceTrigger=PropertyChanged}" Height="34"
+                                                         Padding="6,0" Background="Transparent" BorderBrush="Transparent"
+                                                         AutomationProperties.Name="试场名称" IsReadOnly="True" Focusable="False"
+                                                         PreviewMouseDoubleClick="OnRoomNameDoubleClick"
+                                                         PreviewKeyDown="OnRoomNameKeyDown" LostKeyboardFocus="OnRoomNameBlurred"/>
+                                            </DataTemplate>
+                                        </DataGridTemplateColumn.CellTemplate>
+                                    </DataGridTemplateColumn>
                                     <DataGridTextColumn Header="设备数" Binding="{Binding DeviceCount}" Width="140"/>
                                 </DataGrid.Columns>
                             </DataGrid>
-                            <Button Content="删除选中的空试场" Style="{StaticResource Btn.Danger}" HorizontalAlignment="Left" Command="{Binding Activation.RemoveGroupCommand}"/>
                         </StackPanel>
                     </Border>
-                    <TextBlock Text="{Binding Activation.Status}" Style="{StaticResource StatusLine}"/>
                 </StackPanel>
             </ScrollViewer>
         </TabItem>
@@ -901,37 +1007,56 @@
         <!-- 考务账号：仅管理员可见。批准新注册的账号，停用或重新启用账号。 -->
         <TabItem Header="考务账号管理" Tag="{StaticResource Icon.Lock}"
                  Visibility="{Binding Connection.IsAdministrator, Converter={StaticResource BoolToVis}}">
+            <TabItem.HeaderTemplate>
+                <DataTemplate>
+                    <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                        <TextBlock Text="{Binding}" VerticalAlignment="Center" Foreground="{Binding Path=(TextElement.Foreground), RelativeSource={RelativeSource AncestorType=ContentPresenter}}"/>
+                        <Border x:Name="UnreadApprovalBadge" MinWidth="18" Height="18" CornerRadius="9" Padding="4,0"
+                                VerticalAlignment="Center" Margin="10,0,0,0" Background="{DynamicResource Brush.Danger}"
+                                DataContext="{Binding DataContext.Accounts, RelativeSource={RelativeSource AncestorType=TabItem}}"
+                                Visibility="{Binding HasUnread, Converter={StaticResource BoolToVis}}" ToolTip="新收到的考务账号申请">
+                            <TextBlock Text="{Binding UnreadCount}" Foreground="White" FontSize="13" FontWeight="SemiBold"
+                                       VerticalAlignment="Center" HorizontalAlignment="Center"/>
+                        </Border>
+                    </StackPanel>
+                </DataTemplate>
+            </TabItem.HeaderTemplate>
             <ScrollViewer Style="{StaticResource PageScroller}">
                 <StackPanel Style="{StaticResource PageBody}">
-                    <DockPanel Margin="0,0,0,20">
+                    <DockPanel Margin="0,0,0,12">
                         <Button DockPanel.Dock="Right" Content="刷新" Style="{StaticResource ActionButton}" Margin="0" VerticalAlignment="Center"
                                 Command="{Binding Accounts.RefreshCommand}"/>
-                        <HeaderedContentControl Style="{StaticResource PageHeading}" Header="考务账号管理" Tag="{StaticResource Icon.Lock}" Margin="0"
-                                                Content="新注册的考务账号经管理员批准后才能登录；账号停用后立即退出登录。" />
+                        <HeaderedContentControl Style="{StaticResource PageHeading}" Header="考务账号管理" Tag="{StaticResource Icon.Lock}"
+                                                Margin="0" VerticalAlignment="Center"/>
                     </DockPanel>
-                    <TextBlock Text="{Binding Accounts.Status}" Style="{StaticResource CaptionText}" Margin="0,0,0,12"/>
+                    <TextBlock Style="{StaticResource OptionalNote}" Text="{Binding Accounts.Status}" TextWrapping="Wrap"/>
                     <Border Style="{StaticResource CardGap}">
-                        <DataGrid ItemsSource="{Binding Accounts.Accounts}" IsReadOnly="True" MinHeight="200">
+                        <DataGrid ItemsSource="{Binding Accounts.Accounts}" IsReadOnly="True" MinHeight="132" RowHeight="44">
+                            <DataGrid.CellStyle>
+                                <Style TargetType="DataGridCell" BasedOn="{StaticResource {x:Type DataGridCell}}">
+                                    <Setter Property="Padding" Value="8,0"/>
+                                </Style>
+                            </DataGrid.CellStyle>
                             <DataGrid.Columns>
-                                <DataGridTextColumn Header="姓名" Binding="{Binding DisplayName}" Width="*"/>
-                                <DataGridTextColumn Header="用户名" Binding="{Binding Username}" Width="*"/>
-                                <DataGridTextColumn Header="角色" Binding="{Binding RoleText}" Width="110"/>
-                                <DataGridTemplateColumn Header="状态" Width="120">
+                                <DataGridTextColumn Header="姓名" Binding="{Binding DisplayName}" Width="*" MinWidth="115"/>
+                                <DataGridTextColumn Header="用户名" Binding="{Binding Username}" Width="1.3*" MinWidth="158"/>
+                                <DataGridTextColumn Header="角色" Binding="{Binding RoleText}" Width="84" MinWidth="84"/>
+                                <DataGridTemplateColumn Header="状态" Width="100" MinWidth="100">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <controls:StatusPill Text="{Binding StatusText}" Level="{Binding StatusLevel}" HorizontalAlignment="Center"/>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>
                                 </DataGridTemplateColumn>
-                                <DataGridTextColumn Header="注册时间" Binding="{Binding CreatedText}" Width="150"/>
-                                <DataGridTemplateColumn Header="操作" Width="200">
+                                <DataGridTextColumn Header="注册时间" Binding="{Binding CreatedText}" Width="144" MinWidth="144"/>
+                                <DataGridTemplateColumn Header="操作" Width="172" MinWidth="172">
                                     <DataGridTemplateColumn.CellTemplate>
                                         <DataTemplate>
                                             <StackPanel Orientation="Horizontal" HorizontalAlignment="Center">
                                                 <Button Content="{Binding ApproveText}" Style="{StaticResource Btn.Primary}" MinWidth="72" Padding="10,0" Margin="0,0,8,0"
                                                         Command="{Binding ApproveCommand}"/>
                                                 <Button Content="停用" Style="{StaticResource Btn.Secondary}" MinWidth="72" Padding="10,0"
-                                                        Command="{Binding DisableCommand}"/>
+                                                        ToolTip="停用后，该账号会立即退出登录。" Command="{Binding DisableCommand}"/>
                                             </StackPanel>
                                         </DataTemplate>
                                     </DataGridTemplateColumn.CellTemplate>

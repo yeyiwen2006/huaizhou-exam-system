@@ -7,6 +7,9 @@ namespace Exam.Admin.Infrastructure;
 public abstract class BindableBase : INotifyPropertyChanged
 {
     public event PropertyChangedEventHandler? PropertyChanged;
+    public event Action<string, string>? OperationFailed;
+
+    protected void ReportFailure(string title, string message) => OperationFailed?.Invoke(title, message);
 
     protected bool SetProperty<T>(ref T field, T value, [CallerMemberName] string? propertyName = null)
     {

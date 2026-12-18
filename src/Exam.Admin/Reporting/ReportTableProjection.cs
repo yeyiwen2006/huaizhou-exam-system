@@ -3,9 +3,10 @@ using Exam.Domain.Reporting;
 namespace Exam.Admin.Reporting;
 
 // Presentation-only values. The server result owns ranks, row order, and means.
-public enum ReportTableKind { StudentTotals, SubjectScores, SubjectAnswers, QuestionScores, ClassAverages }
-
-public sealed record ReportTableColumn(string Header, double Width = 120);
+public sealed record ReportTableColumn(string Header, double Width = 120)
+{
+    public string DisplayHeader { get; init; } = Header;
+}
 public sealed record ReportTableCell(string Text, bool IsRed = false);
 public sealed record ReportTableRow(IReadOnlyList<ReportTableCell> Cells);
 public sealed record ReportTable(
@@ -35,11 +36,11 @@ public static class ReportTableProjection
     private static ReportTable StudentTotals(ReportCalculationResult result)
     {
         var columns = BaseColumns("总分排名");
-        columns.Add(new($"总分（满分 {Score(result.TotalMaximumScore)}）"));
+        columns.Add(ScoreColumn("总分", result.TotalMaximumScore));
         foreach (var subject in result.Subjects)
         {
-            columns.Add(new($"{subject.Subject.DisplayName}成绩（满分 {Score(subject.Subject.MaximumScore)}）"));
-            columns.Add(new($"{subject.Subject.DisplayName}排名"));
+            columns.Add(ScoreColumn($"{subject.Subject.DisplayName}成绩", subject.Subject.MaximumScore));
+            columns.Add(SubjectRankColumn(subject.Subject.DisplayName));
         }
 
         var rows = result.StudentTotals.Select(row =>
@@ -120,13 +121,13 @@ public static class ReportTableProjection
 
     private static ReportTable ClassAverages(ReportCalculationResult result)
     {
-        var columns = new List<ReportTableColumn> { new("班级") };
-        columns.Add(new($"总平均分（满分 {Score(result.TotalMaximumScore)}）"));
-        columns.Add(new("总平均分排名"));
+        var columns = new List<ReportTableColumn> { new("班级", 40) };
+        columns.Add(ScoreColumn("总平均分", result.TotalMaximumScore));
+        columns.Add(new("总平均分排名", 92));
         foreach (var subject in result.Subjects)
         {
-            columns.Add(new($"{subject.Subject.DisplayName}平均分（满分 {Score(subject.Subject.MaximumScore)}）"));
-            columns.Add(new($"{subject.Subject.DisplayName}排名"));
+            columns.Add(ScoreColumn($"{subject.Subject.DisplayName}平均分", subject.Subject.MaximumScore));
+            columns.Add(SubjectRankColumn(subject.Subject.DisplayName));
         }
         var rows = result.ClassAverages.Select(row =>
         {
@@ -143,8 +144,18 @@ public static class ReportTableProjection
         return Make(ReportTableKind.ClassAverages, "班级平均分表", null, columns, rows, null);
     }
 
+    // 三科总表在最小窗口也要放下 12 位准考证号、四字姓名、两位班级和三位排名。
     private static List<ReportTableColumn> BaseColumns(string rankHeader) =>
-        [new(rankHeader, 90), new("准考证号", 130), new("姓名", 150), new("班级", 90)];
+        [new(rankHeader, 68), new("准考证号", 120), new("姓名", 72), new("班级", 42)];
+
+    private static ReportTableColumn SubjectRankColumn(string subject) =>
+        new($"{subject}排名", 48) { DisplayHeader = "排名" };
+
+    private static ReportTableColumn ScoreColumn(string title, Exam.Domain.Scoring.ExactRational maximum)
+    {
+        var detail = $"满分 {Score(maximum)}";
+        return new($"{title}（{detail}）", 86) { DisplayHeader = $"{title}\n{detail}" };
+    }
 
     private static List<ReportTableCell> BaseCells(int rank, ReportParticipant participant) =>
         [new(rank.ToString()), new(participant.ExamNumber), new(participant.DisplayName), new(participant.ClassNumber)];

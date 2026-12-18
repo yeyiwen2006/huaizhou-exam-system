@@ -11,7 +11,7 @@
                    FontSize="{DynamicResource Font.Size.Caption}"
                    FontWeight="SemiBold"
                    Foreground="{DynamicResource Brush.Text.Secondary}"
-                   Margin="0,0,0,6" />
+                   Margin="0,0,0,3" />
         <Grid>
             <TextBox x:Name="Input"
                      TextChanged="OnTextChanged" />

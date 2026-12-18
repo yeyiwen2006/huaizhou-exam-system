@@ -285,14 +285,14 @@ public sealed partial class AdminApiClient : IDisposable
                 reason),
             cancellationToken);
 
-    public async Task<CommandEventView> ResendCommandAsync(
+    public async Task<CommandDelivery> ResendCommandAsync(
         string eventId,
         string participationId,
         long entryVersion,
         string deviceId,
         long authorizationVersion,
         CancellationToken cancellationToken = default) =>
-        await SendAsync<CommandEventView>(
+        await SendAsync<CommandDelivery>(
             HttpMethod.Post,
             $"api/v1/commands/{Uri.EscapeDataString(eventId)}/resend",
             new
@@ -386,13 +386,14 @@ public sealed partial class AdminApiClient : IDisposable
         {
             var error = envelope?.Error;
             // Only an official, non-retryable 4xx is a definitive rejection.
-            if (mutation is not null && error is { Retryable: false } &&
+            var rejected = mutation is not null && error is { Retryable: false } &&
                 (int)response.StatusCode is >= 400 and < 500 &&
                 response.StatusCode is not (HttpStatusCode.RequestTimeout or HttpStatusCode.TooManyRequests or HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden) &&
-                error.Code is not (ErrorCodes.NotActiveServer or ErrorCodes.StaleServerEpoch or ErrorCodes.ServiceRecovering))
-                _mutations.Complete(mutation);
+                error.Code is not (ErrorCodes.NotActiveServer or ErrorCodes.StaleServerEpoch or ErrorCodes.ServiceRecovering);
+            if (rejected) _mutations.Complete(mutation!);
             throw new AdminApiException(error?.Code ?? $"HTTP_{(int)response.StatusCode}",
-                error?.Message ?? $"服务器请求失败：HTTP {(int)response.StatusCode}。", response.StatusCode);
+                error?.Message ?? $"服务器请求失败：HTTP {(int)response.StatusCode}。", response.StatusCode)
+                { MutationRejected = rejected };
         }
 
         var result = envelope?.Result ?? throw new AdminApiException("EMPTY_RESPONSE",
@@ -426,4 +427,5 @@ public sealed class AdminApiException(string code, string message, HttpStatusCod
 {
     public string Code { get; } = code;
     public HttpStatusCode StatusCode { get; } = statusCode;
+    public bool MutationRejected { get; init; }
 }

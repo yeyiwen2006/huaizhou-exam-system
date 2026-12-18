@@ -63,13 +63,15 @@ public sealed partial class ExamHomeViewModel
             if (!ArchiveSessionCurrent(generation)) return;
             ArchiveStatus = $"“{card.Name}”已导出到：{completed}。归档保存读取时刻的数据，源考试可继续作答。";
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
             if (ArchiveSessionCurrent(generation)) ArchiveStatus = "导出已取消，未完成的本地归档已清理。";
         }
         catch (Exception error)
         {
-            if (ArchiveSessionCurrent(generation)) ArchiveStatus = $"考试数据导出未完成：{FriendlyErrors.Describe(error)}";
+            if (!ArchiveSessionCurrent(generation)) return;
+            ArchiveStatus = $"考试数据导出未完成：{FriendlyErrors.Describe(error)}";
+            ReportFailure("考试数据导出未完成", ArchiveStatus);
         }
         finally { EndArchive(cancellation, generation); }
     }
@@ -122,7 +124,7 @@ public sealed partial class ExamHomeViewModel
                 if (ArchiveSessionCurrent(generation)) ArchiveStatus = $"“{result.ExamName}”已导入，请刷新考试列表查看。";
             }
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
         {
             if (ArchiveSessionCurrent(generation)) ArchiveStatus = submitted
                 ? "已停止等待导入结果，请刷新考试列表核对；已提交的导入不会因此撤销。"
@@ -130,10 +132,12 @@ public sealed partial class ExamHomeViewModel
         }
         catch (Exception error)
         {
-            if (ArchiveSessionCurrent(generation)) ArchiveStatus = submitted
+            if (!ArchiveSessionCurrent(generation)) return;
+            ArchiveStatus = submitted
                 ? $"考试数据导入结果未确认：{FriendlyErrors.Describe(error)}；请刷新考试列表核对。"
                 : error is FileNotFoundException ? "所选目录没有 exam.archive 文件，请选择完整导出的考试数据目录。"
                 : $"考试归档读取未完成：{FriendlyErrors.Describe(error)}";
+            ReportFailure(submitted ? "考试数据导入结果待确认" : "无法读取考试归档", ArchiveStatus);
         }
         finally { EndArchive(cancellation, generation); }
     }

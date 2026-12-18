@@ -52,6 +52,8 @@ public sealed class MainViewModel : BindableBase, IDisposable
         Reports = new Exam.Admin.Reporting.ReportPageViewModel(_api, new FileDialogService());
         Home = new ExamHomeViewModel(_api, archiveService, archiveDirectories);
         Accounts = new OperatorAccountsViewModel(_api);
+        foreach (var page in new BindableBase[] { Connection, Home, Exam, GradingRevision, Roster, Monitoring, Reports, Activation, Accounts })
+            page.OperationFailed += ReportFailure;
         Home.ExamOpened += OpenExam;
         Home.NewExamRequested += NewExam;
         Home.ExamReplacedFromArchive += OnExamReplacedFromArchive;
@@ -75,6 +77,8 @@ public sealed class MainViewModel : BindableBase, IDisposable
         set
         {
             if (!SetProperty(ref _selectedPage, value)) return;
+            Accounts.IsPageActive = value == AccountsPage;
+            if (value != SettingsPage) Exam.CancelPendingReload();
             OnPropertyChanged(nameof(ShowCurrentExamBar));
             if (value is HomePage or HiddenExamsPage && Home.RefreshCommand.CanExecute(null))
                 Home.RefreshCommand.Execute(null);
@@ -205,6 +209,7 @@ public sealed class MainViewModel : BindableBase, IDisposable
         var viewModel = new ExamImportViewModel(_api, service: _importService)
         { ConfirmPublicationAsync = message => ConfirmImportPublicationAsync(message) };
         viewModel.PaperPublicationChanged += OnPaperPublicationChanged;
+        viewModel.OperationFailed += ReportFailure;
         viewModel.PropertyChanged += OnImportPropertyChanged;
         return viewModel;
     }
@@ -250,6 +255,7 @@ public sealed class MainViewModel : BindableBase, IDisposable
     private void ReleaseImport(ExamImportViewModel viewModel)
     {
         viewModel.PaperPublicationChanged -= OnPaperPublicationChanged;
+        viewModel.OperationFailed -= ReportFailure;
         viewModel.PropertyChanged -= OnImportPropertyChanged;
         viewModel.Dispose();
     }
@@ -312,9 +318,8 @@ public sealed class MainViewModel : BindableBase, IDisposable
         {
             Monitoring.ConnectionReady = Connection.IsConnected;
             Reports.ConnectionReady = Connection.IsConnected;
-            Accounts.NotifyLoginChanged();
+            Accounts.NotifyLoginChanged(Connection.IsConnected);
             if (Connection.IsConnected && Home.RefreshCommand.CanExecute(null)) Home.RefreshCommand.Execute(null);
-            if (Connection.IsConnected && Accounts.RefreshCommand.CanExecute(null)) Accounts.RefreshCommand.Execute(null);
         }
     }
 
@@ -325,6 +330,7 @@ public sealed class MainViewModel : BindableBase, IDisposable
         _api.TrustedEndpointChanged -= OnTrustedEndpointChanged;
         Home.ExamReplacedFromArchive -= OnExamReplacedFromArchive;
         Home.Dispose();
+        Accounts.Dispose();
         Monitoring.Dispose();
         foreach (var viewModel in _examImports.Values.Select(session => session.ViewModel).Append(Import).Distinct())
             ReleaseImport(viewModel);
@@ -365,7 +371,11 @@ public sealed partial class ConnectionViewModel : BindableBase
             { _status = "已保存的连接记录无法读取，请填写服务器地址重新核对。"; }
         if (!string.IsNullOrWhiteSpace(configured)) _serverAddress = configured.Trim();
         ConnectCommand = new AsyncRelayCommand(LoginAsync, onError: error => SetError("登录", error));
-        RegisterCommand = new AsyncRelayCommand(RegisterAsync, onError: error => SetError("注册", error));
+        RegisterCommand = new AsyncRelayCommand(RegisterAsync, onError: error =>
+        {
+            SetError("注册", error);
+            if (error is not ArgumentException) ReportFailure("注册未完成", Status);
+        });
         LogoutCommand = new AsyncRelayCommand(LogoutAsync, () => IsAuthenticated);
         ShowRegisterCommand = new RelayCommand(() => IsRegistering = true);
         CancelRegisterCommand = new RelayCommand(() => IsRegistering = false);

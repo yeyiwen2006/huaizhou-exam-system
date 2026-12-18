@@ -6,6 +6,8 @@ using Exam.Contracts.ServiceManagement;
 
 namespace Exam.Admin.ServiceManagement;
 
+public enum ServerCardState { Pending, Normal, Abnormal }
+
 public sealed class ManagementNodeRow(string nodeId, string role, string reachability, string recovery,
     string replayLag, string keys, string certificate, string observedAt, bool isPlaceholder = false, bool isCurrent = false)
     : System.ComponentModel.INotifyPropertyChanged
@@ -84,6 +86,13 @@ public sealed partial class ServiceManagementViewModel
     }
     public string PrimaryServerStatusText => NodeStatusText(primary: true);
     public string StandbyServerStatusText => NodeStatusText(primary: false);
+    public ServerCardState PrimaryServerState => ServerState(primary: true);
+    public ServerCardState StandbyServerState => ServerState(primary: false);
+    private void NotifyServerCards()
+    {
+        OnPropertyChanged(nameof(PrimaryServerStatusText)); OnPropertyChanged(nameof(StandbyServerStatusText));
+        OnPropertyChanged(nameof(PrimaryServerState)); OnPropertyChanged(nameof(StandbyServerState));
+    }
     public string ManagedServersText
     {
         get
@@ -451,11 +460,42 @@ public sealed partial class ServiceManagementViewModel
         while (Nodes.Count > rows.Count) Nodes.RemoveAt(Nodes.Count - 1);
         foreach (var row in changed) row.Publish();
         if (selection is not null) SelectedNode = Nodes.FirstOrDefault(n => n.NodeId == selection);
-        OnPropertyChanged(nameof(PrimaryServerStatusText)); OnPropertyChanged(nameof(StandbyServerStatusText));
+        NotifyServerCards();
         OnPropertyChanged(nameof(TargetText)); OnPropertyChanged(nameof(ManagedServersText));
     }
     private static ManagementNodeRow PlaceholderNode(string id) =>
         new(id, "角色待核实", "待查询", "未核实", "未核实", "未核实", "未核实", "尚未返回", true);
+
+    private ServerCardState ServerState(bool primary)
+    {
+        var active = CurrentActiveNodeId;
+        if (active is null) return ServerCardState.Pending;
+        var node = _displayState?.Nodes.Values.FirstOrDefault(n => primary ? n.NodeId == active : n.NodeId != active);
+        var target = ConfiguredManagementTargets.FirstOrDefault(t => node is null
+            ? (primary ? t.NodeId == active : t.NodeId != active) : t.NodeId == node.NodeId);
+        var id = node?.NodeId ?? target?.NodeId;
+        if (id is null) return ServerCardState.Pending;
+        var local = LocalObservation(id);
+        if (local?.AuthenticationRequired == true) return ServerCardState.Pending;
+        var process = target is null ? null : _nodeStatuses.GetValueOrDefault(target.Key);
+        if (local?.Unavailable == true || process?.Unavailable == true) return ServerCardState.Abnormal;
+        var health = local?.State ?? node;
+        var current = health is not null && Nodes.Any(row => row.NodeId == id && row.IsCurrent) &&
+            _time.GetUtcNow() - health.ObservedAt < HighAvailabilityStatus.ObservationLifetime;
+        if (current && (!health!.Reachable || !health.KeyMaterialReady || !health.CertificateReady ||
+            health.DatabaseInRecovery == primary || !primary && health.ReplicationStreaming == false ||
+            node?.Role is DeploymentNodeRole.Isolated or DeploymentNodeRole.Rebuilding))
+            return ServerCardState.Abnormal;
+        if (process?.Status is not { } status || _time.GetUtcNow() - process.ObservedAt >= HighAvailabilityStatus.ObservationLifetime)
+            return ServerCardState.Pending;
+        if (status.ProcessStatus is BusinessServiceStatus.Faulted or BusinessServiceStatus.Stopped)
+            return ServerCardState.Abnormal;
+        if (!current || status.ProcessStatus != BusinessServiceStatus.Running || status.Readiness == BusinessReadiness.Unknown)
+            return ServerCardState.Pending;
+        // 备机是只读节点，正常待命期间不对外提供写入。
+        return status.Readiness == BusinessReadiness.Ready || (!primary && node?.Role == DeploymentNodeRole.Standby)
+            ? ServerCardState.Normal : ServerCardState.Abnormal;
+    }
 
     private string NodeStatusText(bool primary)
     {

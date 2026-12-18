@@ -122,9 +122,10 @@
                                                        FontSize="{DynamicResource Font.Size.Body.Large}"
                                                        Text="{Binding SubjectName, Mode=OneWay}" TextWrapping="Wrap"
                                                        Visibility="{Binding ShowSubjectHeading, Mode=OneWay, Converter={StaticResource BoolToVis}}" />
-                                            <TextBlock Style="{StaticResource CaptionText}"
+                                            <TextBlock Style="{StaticResource BodyText}" Foreground="Black"
+                                                       FontSize="{DynamicResource Font.Size.Body.Large}"
                                                        Text="{Binding GroupTitle, Mode=OneWay}"
-                                                       Margin="0,6,0,8" TextWrapping="Wrap" />
+                                                       Margin="0,9,0,11" TextWrapping="Wrap" />
                                             <ItemsControl ItemsSource="{Binding Boxes, Mode=OneWay}" HorizontalAlignment="Stretch">
                                                 <ItemsControl.ItemsPanel>
                                                     <ItemsPanelTemplate>
@@ -207,7 +208,7 @@
                     <views:PdfQuestionView x:Name="QuestionView" Grid.Row="2" Margin="4,0,4,0" />
 
                     <!--
-                      底部状态条：右下角显示服务器时间与剩余时间（需求第 66 行）。
+                      底部状态条：右下角按服务器时间显示距考试结束的时长。
                       本机保存、上报正常时左侧不显示任何文字；只在考生需要知道或需要处理时显示一句提示。
                     -->
                     <Border Grid.Row="3"
@@ -216,10 +217,10 @@
                             Margin="4,10,4,2"
                             Padding="0,8,0,0">
                         <DockPanel>
-                            <ContentControl DockPanel.Dock="Right"
-                                            Content="{Binding ClockPillContent, RelativeSource={RelativeSource AncestorType=UserControl}, Mode=OneWay}"
-                                            VerticalAlignment="Center"
-                                            Margin="16,0,0,0" />
+                            <TextBlock x:Name="ClockText" DockPanel.Dock="Right"
+                                       Text="--:--" Style="{StaticResource SectionTitle}"
+                                       Foreground="{DynamicResource Brush.Info}"
+                                       VerticalAlignment="Center" MinHeight="24" Margin="16,0,0,0" />
                             <StackPanel Orientation="Horizontal">
                                 <TextBlock x:Name="StatusNotice" Style="{StaticResource BodyText}"
                                            Foreground="{DynamicResource Brush.Warning}"

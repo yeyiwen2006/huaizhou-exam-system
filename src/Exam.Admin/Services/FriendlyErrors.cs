@@ -21,6 +21,15 @@ public static class FriendlyErrors
         _ => "操作未完成，请重试；如仍未完成，请联系系统管理员。",
     };
 
+    public static string DescribeRosterRejection(AdminApiException error) =>
+        error.Code == ErrorCodes.VersionConflict && IsReadableChinese(error.Message)
+            ? error.Message + "\n请点击“重新读取名册”后再继续编辑。"
+            : Describe(error);
+
+    public static string DescribeRoomRejection(AdminApiException error) =>
+        error.Code == ErrorCodes.VersionConflict && IsReadableChinese(error.Message)
+            ? error.Message : Describe(error);
+
     public static string Describe(string code, string? serverMessage) => code switch
     {
         ErrorCodes.VersionConflict => IsReadableChinese(serverMessage)

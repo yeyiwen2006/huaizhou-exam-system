@@ -367,7 +367,12 @@ public sealed partial class ServiceManagementViewModel
             if (deadline.IsCancellationRequested || version != _managementSessionVersion || !IsSignedIn ||
                 selected != HighAvailabilityTarget.Trim()) return false;
             if (reply.IsUnauthorized || reply.Envelope.Error is not null || reply.Envelope.Result is not { } status)
-            { MarkNodeSessionUnavailable(candidate, unauthorized: reply.IsUnauthorized); Message = "目标节点暂未返回有效主备状态，当前管理连接继续保留。"; return false; }
+            {
+                MarkNodeSessionUnavailable(candidate, unauthorized: reply.IsUnauthorized);
+                Message = "目标节点暂未返回有效主备状态，当前管理连接继续保留。";
+                ReportFailure(KindText(kind) + "未执行", Message);
+                return false;
+            }
             ValidateHighAvailabilityStatus(status, candidate.Target);
             if (status.State is not { } state || status.VerifiedAt is not { } observed ||
                 _time.GetUtcNow() - observed >= HighAvailabilityStatus.ObservationLifetime || observed > _time.GetUtcNow().AddSeconds(5) ||
@@ -375,12 +380,20 @@ public sealed partial class ServiceManagementViewModel
                 state.ServerEpoch < ReadKnownServerEpoch(candidate.Target) ||
                 _protectionEvidence is { } previousProof && previousProof.TargetKey == candidate.Target.Key && (state.ServerEpoch < previousProof.Epoch ||
                     state.ServerEpoch == previousProof.Epoch && state.Version < previousProof.Version))
-            { Message = "目标节点的角色或主备状态尚未核实，当前管理连接继续保留。"; return false; }
+            {
+                Message = "目标节点的角色或主备状态尚未核实，当前管理连接继续保留。";
+                ReportFailure(KindText(kind) + "未执行", Message);
+                return false;
+            }
             var pending = ReadPendingRequest(candidate.Target);
             if (pending is not null) _knownPendingRequests[candidate.Target.Key] = pending;
             var targetProof = _protectionMemory?.Load(candidate.Target);
             if (targetProof is not null && OlderThan(state.ServerEpoch, state.Version, observed, targetProof))
-            { Message = "目标节点返回的主备版本落后于本机已保存的观察，当前管理连接继续保留。"; return false; }
+            {
+                Message = "目标节点返回的主备版本落后于本机已保存的观察，当前管理连接继续保留。";
+                ReportFailure(KindText(kind) + "未执行", Message);
+                return false;
+            }
             // Complete fallible local persistence before replacing a working route. No token is
             // copied: the candidate continues using only its independently acquired session.
             _protectionMemory?.Save(candidate.Target, state.ServerEpoch, state.Version, observed, !status.SynchronousProtectionVerified);
@@ -394,8 +407,11 @@ public sealed partial class ServiceManagementViewModel
         catch (Exception error)
         {
             if (version == _managementSessionVersion)
+            {
                 Message = error is UnauthorizedAccessException ? "目标节点的管理认证未通过，当前管理连接继续保留。" :
                     "目标节点连接或主备查询暂不可用，当前管理连接继续保留。";
+                if (error is not OperationCanceledException) ReportFailure(KindText(kind) + "未执行", Message);
+            }
             return false;
         }
         finally
@@ -450,14 +466,14 @@ public sealed partial class ServiceManagementViewModel
         var next = new NodeStatusObservation(status, _time.GetUtcNow(), sequence ?? BeginNodeStatusObservation(target), false);
         var accepted = _nodeStatuses.AddOrUpdate(target.Key, next, (_, old) => next.Sequence >= old.Sequence ? next : old);
         if (!ReferenceEquals(accepted, next)) return false;
-        OnPropertyChanged(nameof(PrimaryServerStatusText)); OnPropertyChanged(nameof(StandbyServerStatusText));
+        NotifyServerCards();
         return true;
     }
     private void MarkNodeStatusUnavailable(ManagementTarget target, long sequence)
     {
         var unavailable = new NodeStatusObservation(null, DateTimeOffset.MinValue, sequence, true);
         _nodeStatuses.AddOrUpdate(target.Key, unavailable, (_, old) => sequence >= old.Sequence ? old with { Sequence = sequence, Unavailable = true } : old);
-        OnPropertyChanged(nameof(PrimaryServerStatusText)); OnPropertyChanged(nameof(StandbyServerStatusText));
+        NotifyServerCards();
     }
     private static void ValidateManagementStatus(ManagementStatus value, ManagementTarget target)
     {

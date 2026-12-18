@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 
 namespace Exam.Desktop.Shared.Controls;
 
@@ -13,7 +12,7 @@ public enum StatusLevel
     Danger,
 }
 
-/// <summary>状态标识胶囊：圆点 + 文字，按级别取语义色。</summary>
+/// <summary>状态标识按级别设置文字和背景颜色。</summary>
 public partial class StatusPill : UserControl
 {
     public static readonly DependencyProperty TextProperty =
@@ -57,10 +56,7 @@ public partial class StatusPill : UserControl
             StatusLevel.Danger => ("Brush.Danger", "Brush.Danger.Soft"),
             _ => ("Brush.Text.Secondary", "Brush.Surface.Alt"),
         };
-        var brush = (Brush)FindResource(fg);
-        var bg = (Brush)FindResource(soft);
-        Dot.Fill = brush;
-        Label.Foreground = brush;
-        Root.Background = bg;
+        Label.SetResourceReference(TextBlock.ForegroundProperty, fg);
+        Root.SetResourceReference(Border.BackgroundProperty, soft);
     }
 }

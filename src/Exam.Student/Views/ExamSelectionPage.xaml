@@ -20,38 +20,31 @@
         </controls:PageHeader>
 
         <ScrollViewer Grid.Row="1" VerticalScrollBarVisibility="Auto">
-            <StackPanel Margin="32,28,32,32" MaxWidth="920">
-
-                <Grid>
+            <StackPanel Margin="32,20,32,32" MaxWidth="920">
+                <Border Style="{StaticResource Card}" Padding="0">
                     <StackPanel>
-                        <TextBlock Style="{StaticResource PageTitle}" Text="选择考试" />
-                        <TextBlock Style="{StaticResource PageSubtitle}" Text="选择考务端已开放的考试并申请进入。" />
-                        <TextBlock x:Name="CurrentTimeText"
-                                   Style="{StaticResource BodyText}"
-                                   Text="正在同步服务器时间…"
-                                   TextWrapping="Wrap"
-                                   Margin="0,10,0,0" />
-                    </StackPanel>
-                    <controls:StatusPill x:Name="LoginPill"
-                                         Text="已登录"
-                                         Level="Success"
-                                         HorizontalAlignment="Right"
-                                         VerticalAlignment="Center" />
-                </Grid>
-
-                <!-- 个人登录状态 -->
-                <Border Style="{StaticResource Card}" Margin="0,20,0,0" Padding="20,16">
-                    <DockPanel>
-                        <Border Style="{StaticResource IconTile}" VerticalAlignment="Center">
-                            <Path Style="{StaticResource IconTile.Glyph}" Data="{StaticResource Icon.Users}" />
+                        <Border Style="{StaticResource BrandBand}" Padding="28,17">
+                            <DockPanel>
+                                <Border DockPanel.Dock="Right" VerticalAlignment="Center" Margin="16,0,0,0"
+                                        Background="{DynamicResource Brush.Surface}" CornerRadius="{DynamicResource Radius.Pill}" Padding="2">
+                                    <controls:StatusPill x:Name="LoginPill" Text="已登录" Level="Success" />
+                                </Border>
+                                <StackPanel>
+                                    <TextBlock Style="{StaticResource BrandBand.Title}" Text="选择考试" />
+                                    <TextBlock x:Name="CurrentTimeText" Style="{StaticResource BrandBand.Caption}"
+                                               Foreground="{DynamicResource Brush.Text.OnDark}"
+                                               Text="正在同步服务器时间…" Margin="0,5,0,0" />
+                                </StackPanel>
+                            </DockPanel>
                         </Border>
-                        <StackPanel Margin="14,0,0,0" VerticalAlignment="Center">
-                            <TextBlock Style="{StaticResource FieldLabel}" Text="个人登录状态" Margin="0,0,0,2" />
-                            <TextBlock x:Name="CandidateText"
-                                       Style="{StaticResource BodyText}"
-                                       Text="—" />
-                        </StackPanel>
-                    </DockPanel>
+                        <DockPanel Margin="28,16">
+                            <Border Style="{StaticResource IconTile}" VerticalAlignment="Center">
+                                <Path Style="{StaticResource IconTile.Glyph}" Data="{StaticResource Icon.Users}" />
+                            </Border>
+                            <TextBlock x:Name="CandidateText" Style="{StaticResource BodyText}" Margin="14,0,0,0"
+                                       VerticalAlignment="Center" TextWrapping="Wrap" Text="—" />
+                        </DockPanel>
+                    </StackPanel>
                 </Border>
 
                 <controls:Banner x:Name="EntryBanner"
@@ -61,7 +54,7 @@
                                  IsOpen="{Binding HasSubmissionRecoveryStatus, Mode=OneWay}"
                                  Level="Info" Margin="0,8,0,0" />
 
-                <DockPanel Margin="0,24,0,0">
+                <DockPanel Margin="0,12,0,0">
                     <Button DockPanel.Dock="Right"
                             Style="{StaticResource Btn.Secondary}"
                             Content="刷新考试列表"
@@ -74,7 +67,7 @@
                 <ItemsControl x:Name="ExamList" Margin="0,12,0,0">
                     <ItemsControl.ItemTemplate>
                         <DataTemplate>
-                            <Border Style="{StaticResource Card}" Margin="0,0,0,12">
+                            <Border Style="{StaticResource Card}" Padding="20,14" Margin="0,0,0,12">
                                 <Grid>
                                     <Grid.ColumnDefinitions>
                                         <ColumnDefinition Width="Auto" />

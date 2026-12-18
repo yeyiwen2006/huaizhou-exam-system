@@ -26,19 +26,7 @@
                     VerticalAlignment="Center"
                     Margin="18,14">
                 <StackPanel>
-                    <Border Style="{StaticResource BrandBand}">
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal">
-                                <Path Data="{StaticResource Icon.Logo}" Stroke="{DynamicResource Brush.OnPrimary}"
-                                      Style="{StaticResource Icon.Stroke}" Width="18" Height="18" Margin="0,0,8,0" />
-                                <TextBlock Style="{StaticResource BrandBand.Caption}" Text="怀籀传承在线考试系统" VerticalAlignment="Center" />
-                            </StackPanel>
-                            <TextBlock Style="{StaticResource BrandBand.Title}" Text="考生登录" Margin="0,14,0,0" />
-                            <TextBlock Style="{StaticResource BrandBand.Caption}"
-                                       Text="填写服务器地址和考生信息后登录，默认使用 HTTPS 安全连接。"
-                                       Margin="0,6,0,0" />
-                        </StackPanel>
-                    </Border>
+                    <ContentPresenter Content="考生登录" ContentTemplate="{StaticResource LoginBand.Template}" />
 
                     <StackPanel Margin="28,24,28,20">
                         <controls:ValidatedInput x:Name="HostInput"

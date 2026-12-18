@@ -2,6 +2,7 @@ using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Data;
 using System.Windows.Media;
+using Exam.Domain.Reporting;
 
 namespace Exam.Admin.Reporting;
 
@@ -82,7 +83,7 @@ public partial class ReportTableView : UserControl
             RowsGrid.Columns.Add(new DataGridTemplateColumn
             {
                 Header = column.Header,
-                HeaderTemplate = HeaderTemplate(),
+                HeaderTemplate = HeaderTemplate(column.DisplayHeader),
                 Width = new DataGridLength(column.Width),
                 CellTemplate = CellTemplate(i, i == EmphasisColumn(table)),
                 ClipboardContentBinding = new Binding($"Cells[{i}].Text"),
@@ -122,12 +123,13 @@ public partial class ReportTableView : UserControl
     private void FitColumns()
     {
         if (Table is not { } table || RowsGrid.Columns.Count != table.Columns.Count || table.Columns.Count == 0) return;
-        var widths = table.Columns.Select(column => Math.Max(column.Width, MeasureHeaderWidth(column.Header))).ToArray();
+        var widths = table.Columns.Select(column => Math.Max(column.Width, MeasureHeaderWidth(column.DisplayHeader))).ToArray();
         var minimum = widths.Sum();
         var extra = Math.Max(0, HorizontalScroller.ActualWidth - SystemParameters.VerticalScrollBarWidth - minimum);
         for (var index = 0; index < table.Columns.Count; index++)
         {
-            var width = widths[index] + extra / table.Columns.Count;
+            var width = widths[index] + Math.Floor(extra * (index + 1) / widths.Length)
+                - Math.Floor(extra * index / widths.Length);
             RowsGrid.Columns[index].Width = new DataGridLength(width);
             FooterGrid.ColumnDefinitions[index].Width = new GridLength(width);
         }
@@ -146,7 +148,7 @@ public partial class ReportTableView : UserControl
             TextWrapping = TextWrapping.NoWrap
         };
         text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));
-        return Math.Ceiling(text.DesiredSize.Width) + 28;
+        return Math.Ceiling(text.DesiredSize.Width) + 8;
     }
 
     private static Style CellStyle(int index)
@@ -175,15 +177,15 @@ public partial class ReportTableView : UserControl
         text.SetValue(FrameworkElement.StyleProperty, CellStyle(index));
         text.SetValue(TextBlock.TextAlignmentProperty, TextAlignment.Center);
         if (emphasis) text.SetValue(TextBlock.FontWeightProperty, FontWeights.SemiBold);
-        text.SetValue(FrameworkElement.MarginProperty, new Thickness(12, 0, 12, 0));
+        text.SetValue(FrameworkElement.MarginProperty, new Thickness(4, 0, 4, 0));
         text.SetValue(FrameworkElement.VerticalAlignmentProperty, VerticalAlignment.Center);
         return new DataTemplate { VisualTree = text };
     }
 
-    private static DataTemplate HeaderTemplate()
+    private static DataTemplate HeaderTemplate(string displayHeader)
     {
         var text = new FrameworkElementFactory(typeof(TextBlock));
-        text.SetBinding(TextBlock.TextProperty, new Binding());
+        text.SetValue(TextBlock.TextProperty, displayHeader);
         text.SetBinding(FrameworkElement.ToolTipProperty, new Binding());
         text.SetValue(TextBlock.TextWrappingProperty, TextWrapping.NoWrap);
         text.SetValue(TextBlock.TextAlignmentProperty, TextAlignment.Center);
@@ -199,7 +201,7 @@ public partial class ReportTableView : UserControl
             Text = text,
             ToolTip = text,
             Foreground = Brushes.Black,
-            Padding = new Thickness(12, 10, 12, 10),
+            Padding = new Thickness(3, 10, 3, 10),
             TextAlignment = TextAlignment.Center,
             FontWeight = FontWeights.SemiBold,
             TextTrimming = TextTrimming.CharacterEllipsis

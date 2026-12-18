@@ -28,6 +28,7 @@ public sealed partial class ExamConfigurationViewModel
     private string _loadedEndText = string.Empty;
     private AsyncRelayCommand? _saveCommand;
     private AsyncRelayCommand? _reloadCommand;
+    private bool _reloadPending;
     private bool _catalogReady;
     private bool _catalogBusy;
     private string? _requestedExamId;
@@ -35,9 +36,46 @@ public sealed partial class ExamConfigurationViewModel
     public bool CanSave => _api.IsConfigured && _catalogReady && !_catalogBusy;
     public bool CanEditTime => _catalogReady && !_catalogBusy;
     public bool IsLoading => _catalogBusy;
+    public Func<Task<bool>> ConfirmReloadAsync { get; set; } = () => Task.FromResult(false);
     public AsyncRelayCommand ReloadCommand => _reloadCommand ??= new(
-        () => OpenAsync(_requestedExamId!),
+        ReloadAsync,
         () => _api.IsConfigured && !_catalogBusy && !string.IsNullOrEmpty(_requestedExamId));
+
+    internal void CancelPendingReload() => _reloadPending = false;
+
+    // 切换考试仍由 OpenAsync 先清空旧身份。手动重读同一场考试时保留编辑内容，直到拿到有效回执。
+    private async Task ReloadAsync()
+    {
+        var examId = _requestedExamId!;
+        var context = _contextVersion;
+        if (!await ConfirmReloadAsync() || context != _contextVersion || _catalogBusy) return;
+        _reloadPending = true;
+        _catalogBusy = true;
+        NotifyCatalog();
+        Status = "正在读取考试设置…";
+        try
+        {
+            var detail = await _api.GetExamDetailAsync(examId);
+            if (context != _contextVersion || !_reloadPending) return;
+            Apply(detail);
+            Status = "已从服务器重新读取考试设置。";
+        }
+        catch (Exception error)
+        {
+            if (context == _contextVersion && _reloadPending)
+                Status = $"读取失败，本页内容已保留。{FriendlyErrors.Describe(error)}";
+        }
+        finally
+        {
+            if (context == _contextVersion)
+            {
+                if (!_reloadPending) Status = "已取消重新读取，本页内容已保留。";
+                _reloadPending = false;
+                _catalogBusy = false;
+                NotifyCatalog();
+            }
+        }
+    }
 
     private void ClearLoadedExam()
     {
@@ -127,7 +165,7 @@ public sealed partial class ExamConfigurationViewModel
         AddSubject();
         NotifyCatalog();
         RefreshInstructions();
-        Status = "请填写考试名称、时间和科目题组，然后点击“保存考试设置”。考试名称不能与已有考试相同。";
+        Status = "请填写考试名称、时间和科目题组，然后点击“保存考试设置至服务器”。考试名称不能与已有考试相同。";
     }
 
     /// <summary>进入一场考试：读取服务器上的完整设置。</summary>
@@ -334,6 +372,7 @@ public sealed partial class ExamConfigurationViewModel
             var prefix = structureSaved || timeSaved ? "部分请求已完成，请重新读取核对；"
                 : uncertain ? "无法确认保存结果，请重新读取核对；" : "保存未完成；";
             Status = prefix + FriendlyErrors.Describe(error);
+            ReportFailure(isNew ? "新建考试未完成" : "考试设置保存未完成", Status);
             throw;
         }
         finally
@@ -358,7 +397,9 @@ public sealed partial class ExamConfigurationViewModel
         }
         catch (Exception error) when (error is AdminApiException or HttpRequestException or InvalidOperationException or TaskCanceledException)
         {
-            if (context == _contextVersion) Status = $"显示设置未修改：{FriendlyErrors.Describe(error)}";
+            if (context != _contextVersion) return;
+            Status = $"显示设置未修改：{FriendlyErrors.Describe(error)}";
+            ReportFailure("学生端显示设置未确认", Status);
         }
         finally
         {

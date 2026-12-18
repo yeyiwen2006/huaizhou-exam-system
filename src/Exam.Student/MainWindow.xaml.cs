@@ -46,9 +46,9 @@ public partial class MainWindow : Window
         if (!_examDesktop) return;
         _kiosk = KioskGuard.Enable(this);
         if (!_kiosk.IsInstalled)
-            Dispatcher.InvokeAsync(() => MessageBox.Show(this,
+            Dispatcher.InvokeAsync(() => Exam.Desktop.Shared.Controls.ConfirmDialog.ShowAsync(this, "考试防护未开启",
                 $"本机考试防护未能开启，请联系监考人员。（错误代码 {_kiosk.InstallationError}）",
-                "考试防护未开启", MessageBoxButton.OK, MessageBoxImage.Warning),
+                cancelText: null),
                 System.Windows.Threading.DispatcherPriority.ContextIdle);
     }
 

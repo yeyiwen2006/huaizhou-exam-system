@@ -33,9 +33,9 @@ public sealed class GradingRevisionViewModel : BindableBase, IDisposable
         _api.ConfigurationChanged += ConnectionChanged;
     }
 
-    public Func<string, Task<bool>> ConfirmPublicationAsync { get; set; } = message => Task.FromResult(
-        MessageBox.Show(message, "确认答案与计分规则修订", MessageBoxButton.YesNo, MessageBoxImage.Warning,
-            MessageBoxResult.No) == MessageBoxResult.Yes);
+    public Func<string, Task<bool>> ConfirmPublicationAsync { get; set; } = message =>
+        Exam.Desktop.Shared.Controls.ConfirmDialog.ShowAsync(System.Windows.Application.Current.MainWindow,
+            "确认答案与计分规则修订", message, "是", "否", isDanger: true, defaultToCancel: true);
     public ObservableCollection<GradingRevisionQuestion> Questions { get; } = [];
     public ObservableCollection<GradingVersionHistoryRow> History { get; } = [];
     public string HistoryStatus { get => _historyStatus; private set => SetProperty(ref _historyStatus, value); }
@@ -105,8 +105,14 @@ public sealed class GradingRevisionViewModel : BindableBase, IDisposable
             foreach (var question in prepared.Preview) Questions.Add(question);
             Status = $"检查通过：{prepared.Preview.Count} 题，规则版本 {prepared.Request.ExpectedVersion} → {prepared.Request.ExpectedVersion + 1}。尚未发布；请核对下方答案与满分。";
         }
-        catch (OperationCanceledException) { if (Current(context)) Status = "核对已取消，未发布。"; }
-        catch (Exception error) { if (Current(context)) SetError(error); }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        { if (Current(context)) Status = "核对已取消，未发布。"; }
+        catch (Exception error)
+        {
+            if (!Current(context)) return;
+            SetError(error);
+            ReportFailure("答案与计分规则检查失败", Status);
+        }
         finally { EndOperation(cancellation); IsBusy = false; }
     }
 
@@ -135,7 +141,8 @@ public sealed class GradingRevisionViewModel : BindableBase, IDisposable
             try { await ReadStatusAsync(exam, context, cancellation.Token); }
             catch (Exception) { if (Current(context)) RecalculationText = "重算状态核对失败（发布结果不受影响），请刷新重算状态。"; }
         }
-        catch (OperationCanceledException) { if (Current(context)) Status = "操作已中止，发布结果尚未确认；请重试同一份规则预览。"; }
+        catch (OperationCanceledException) when (cancellation.IsCancellationRequested)
+        { if (Current(context)) Status = "操作已中止，发布结果尚未确认；请重试同一份规则预览。"; }
         catch (Exception error)
         {
             if (Current(context))
@@ -153,6 +160,7 @@ public sealed class GradingRevisionViewModel : BindableBase, IDisposable
                     SetError(error);
                     if (prepared.PublicationAttempted) Status += " 发布结果尚未确认，保留同一预览重试，不重新读取版本。";
                 }
+                ReportFailure("答案与计分规则发布未完成", Status);
             }
         }
         finally { EndOperation(cancellation); IsBusy = false; }
@@ -204,7 +212,7 @@ public sealed class GradingRevisionViewModel : BindableBase, IDisposable
         HistoryStatus = string.IsNullOrWhiteSpace(ExamId) ? "请选择考试以查看版本记录。" : "正在读取版本记录…";
         if (!string.IsNullOrWhiteSpace(ExamId) && _api.IsConfigured) _ = RefreshHistoryAsync();
         Status = _pending?.PublicationAttempted == true ? "保留了尚未确认的原请求；回到原考试后可重试，不能重新检查生成另一请求。" :
-            string.IsNullOrWhiteSpace(ExamId) ? NoExamStatus : "已选择考试；请选择材料包目录并检查。";
+            string.IsNullOrWhiteSpace(ExamId) ? NoExamStatus : string.Empty;
         RaiseCommandStates();
     }
     public async Task RefreshHistoryAsync()

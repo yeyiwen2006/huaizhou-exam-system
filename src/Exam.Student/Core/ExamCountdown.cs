@@ -9,6 +9,6 @@ public static class ExamCountdown
         var ticks = Math.Max(0, remaining.Ticks);
         var minutes = ticks / TimeSpan.TicksPerMinute;
         if (ticks % TimeSpan.TicksPerMinute != 0) minutes++;
-        return string.Create(CultureInfo.InvariantCulture, $"{minutes / 60:00}:{minutes % 60:00}");
+        return string.Create(CultureInfo.InvariantCulture, $"{minutes / 60}小时{minutes % 60:00}分钟");
     }
 }

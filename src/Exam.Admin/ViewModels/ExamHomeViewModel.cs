@@ -89,7 +89,7 @@ public sealed partial class ExamHomeViewModel : BindableBase, IDisposable
             _cards.Add(card);
         }
         RebuildLists();
-        Status = _cards.Count == 0 ? "服务器上还没有考试，请点击“添加考试”。" : $"共 {Exams.Count} 场显示的考试，{HiddenExams.Count} 场隐藏的考试，点击卡片进入。";
+        Status = _cards.Count == 0 ? "服务器上还没有考试，请点击“添加考试”。" : string.Empty;
     }
 
     public void UpdatePaperVersion(string examId, long? paperVersion)
@@ -137,6 +137,7 @@ public sealed partial class ExamHomeViewModel : BindableBase, IDisposable
             foreach (var current in _cards.Where(item => item.Exam.ExamId == examId && !ReferenceEquals(item, card)))
                 current.ApplySummary(current.Exam);
             Status = $"学生端显示设置未确认：{FriendlyErrors.Describe(error)}；请刷新考试列表核对。";
+            ReportFailure("学生端显示设置未确认", Status);
         }
         finally
         {
@@ -174,7 +175,10 @@ public sealed partial class ExamHomeViewModel : BindableBase, IDisposable
         catch (Exception error)
         {
             if (generation == _api.Generation)
+            {
                 Status = $"隐藏设置未确认：{FriendlyErrors.Describe(error)}；请刷新考试列表核对。";
+                ReportFailure("考试隐藏设置未确认", Status);
+            }
         }
         finally
         {

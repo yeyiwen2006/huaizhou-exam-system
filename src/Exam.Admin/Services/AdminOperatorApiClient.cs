@@ -75,6 +75,13 @@ public sealed partial class AdminApiClient
     public async Task<IReadOnlyList<OperatorAccount>> ListOperatorsAsync(CancellationToken cancellationToken = default) =>
         await SendAsync<OperatorAccount[]>(HttpMethod.Get, "api/v1/operators", null, cancellationToken);
 
+    public Task<OperatorApprovalCount> CountUnreadApprovalsAsync(CancellationToken ct) =>
+        SendAsync<OperatorApprovalCount>(HttpMethod.Get, "api/v1/operators/approvals/unread", null, ct);
+
+    public Task<ReadOperatorApprovalsResult> ReadApprovalsAsync(string[] usernames, CancellationToken ct) =>
+        SendAsync<ReadOperatorApprovalsResult>(HttpMethod.Put, "api/v1/operators/approvals/read",
+            new ReadOperatorApprovalsRequest(usernames), ct);
+
     public async Task<OperatorAccount> SetOperatorStatusAsync(string username, OperatorStatus status,
         CancellationToken cancellationToken = default) =>
         await SendAsync<OperatorAccount>(HttpMethod.Put, "api/v1/operators/status",

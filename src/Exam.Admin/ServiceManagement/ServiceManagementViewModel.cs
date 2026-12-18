@@ -146,7 +146,7 @@ public sealed partial class ServiceManagementViewModel : BindableBase, IDisposab
         private set
         {
             if (!SetProperty(ref _serverStatus, value)) return;
-            OnPropertyChanged(nameof(PrimaryServerStatusText)); OnPropertyChanged(nameof(StandbyServerStatusText));
+            NotifyServerCards();
         }
     }
     public string RequestIdToQuery { get => _requestIdToQuery; set { if (SetProperty(ref _requestIdToQuery, value)) QueryCommand.RaiseCanExecuteChanged(); } }
@@ -186,7 +186,13 @@ public sealed partial class ServiceManagementViewModel : BindableBase, IDisposab
     public RelayCommand CancelWaitCommand { get; }
     public RelayCommand SaveConnectionCommand { get; }
     private AsyncRelayCommand OperationCommand(ManagementOperationKind kind) =>
-        new(() => RequestAsync(kind), () => IsSignedIn && !IsBusy && !HasConflictingManagementRequests(kind) && CanVerifyHighAvailabilityTarget(kind), OnError);
+        new(() => RequestAsync(kind), () => IsSignedIn && !IsBusy && !HasConflictingManagementRequests(kind) && CanVerifyHighAvailabilityTarget(kind), error =>
+        {
+            OnError(error);
+            if (!_disposed && error is not (ArgumentException or OperationCanceledException) &&
+                kind is ManagementOperationKind.Takeover or ManagementOperationKind.Rebuild)
+                ReportFailure(KindText(kind) + "未完成", Message);
+        });
 
     public void Activate()
     {
@@ -401,6 +407,7 @@ public sealed partial class ServiceManagementViewModel : BindableBase, IDisposab
                     HighAvailabilityReason.Trim() != note || !CanIssueHighAvailability(kind))
                 {
                     Message = "主备状态或本次目标已变化，请核对后重新发起操作。";
+                    if (Current(connection, generation)) ReportFailure(KindText(kind) + "未执行", Message);
                     return;
                 }
                 if (kind == ManagementOperationKind.Takeover)
@@ -423,8 +430,27 @@ public sealed partial class ServiceManagementViewModel : BindableBase, IDisposab
             else
             {
                 using var wait = BeginRead();
-                try { var reply = await connection.ExecuteAsync(kind, body, wait.Token); if (!wait.IsCancellationRequested) Apply(reply, request, connection, generation); }
-                catch (Exception) { if (Current(connection, generation)) Message = "操作结果尚未确认。原请求已保留，请查询请求处理状态；取消等待不会撤销服务器操作。"; }
+                try
+                {
+                    var reply = await connection.ExecuteAsync(kind, body, wait.Token);
+                    if (!wait.IsCancellationRequested)
+                    {
+                        Apply(reply, request, connection, generation);
+                        // 仅本次人工提交的回执可以触发提示，后台轮询共用的 Apply 不弹窗。
+                        if (Current(connection, generation) && kind is (ManagementOperationKind.Takeover or ManagementOperationKind.Rebuild) &&
+                            reply.Envelope.Result is (null or { Phase: ManagementOperationPhase.Failed, FailoverWorkInProgress: false }))
+                            ReportFailure(KindText(kind) + "未完成", Message);
+                    }
+                }
+                catch (Exception)
+                {
+                    if (Current(connection, generation))
+                    {
+                        Message = "操作结果尚未确认。原请求已保留，请查询请求处理状态；取消等待不会撤销服务器操作。";
+                        if (!wait.IsCancellationRequested && kind is ManagementOperationKind.Takeover or ManagementOperationKind.Rebuild)
+                            ReportFailure(KindText(kind) + "结果待确认", Message);
+                    }
+                }
                 finally { EndRead(wait); }
             }
         }

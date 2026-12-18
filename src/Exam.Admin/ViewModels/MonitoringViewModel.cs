@@ -46,7 +46,9 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     private int _collectedCount;
     private DateTimeOffset? _asOf;
     private ExamLifecycle _lifecycle = ExamLifecycle.Scheduled;
+    private CancellationTokenSource? _batchResend;
     public event Action<CollectionCompletedNotification>? CollectionCompleted;
+    public event Action<string, string>? ResendCompleted;
 
     /// <summary>操作者选中的行；自动刷新重建行对象时由 <see cref="SelectRow"/> 安静地换回同一名考生。</summary>
     public MonitoringRow? SelectedRow
@@ -63,6 +65,11 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     {
         get => _selectedRow is { } row && UncollectedRows.Contains(row) ? row : null;
         set { if (!_applyingSnapshot && (value is not null || SelectedUncollectedRow is not null)) SelectedRow = value; }
+    }
+    public MonitoringRow? SelectedPendingStartRow
+    {
+        get => _selectedRow is { } row && PendingStartRows.Contains(row) ? row : null;
+        set { if (!_applyingSnapshot && (value is not null || SelectedPendingStartRow is not null)) SelectedRow = value; }
     }
 
     /// <summary>
@@ -83,6 +90,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         OnPropertyChanged(nameof(SelectedRow));
         OnPropertyChanged(nameof(SelectedTableRow));
         OnPropertyChanged(nameof(SelectedUncollectedRow));
+        OnPropertyChanged(nameof(SelectedPendingStartRow));
         var selectedEventId = _selectedCommand?.Command.EventId;
         var selectedConflictDeviceId = _selectedConflictDevice?.DeviceId;
         SelectedCommands.Clear();
@@ -156,6 +164,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
 
     private void ResetContext()
     {
+        _batchResend?.Cancel();
         StopCollectionPolling();
         StopMonitoringRefresh();
         _contextVersion++;
@@ -163,6 +172,8 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         _resendRequestVersion++;
         Rows.Clear();
         UncollectedRows.Clear();
+        PendingStartRows.Clear();
+        NotifyResendCommands();
         SelectedCommands.Clear();
         SelectedConflictDevices.Clear();
         CollectionEvents.Clear();
@@ -184,7 +195,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         Status = "考试或服务器已切换，请点击“刷新”。";
         _statusIsPlaceholder = true;
         RefreshNote = string.Empty;
-        CollectionStatus = "打开本页时会查询收齐记录；连接期间每 1 秒自动补取，离开本页也会继续提醒。";
+        CollectionStatus = string.Empty;
     }
     private string _filterText = string.Empty;
     private bool _hasFilters;
@@ -228,14 +239,17 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         ExportAttendanceCommand = new AsyncRelayCommand(ExportAttendanceAsync,
             () => ConnectionReady && !string.IsNullOrWhiteSpace(ExamId), SetError);
         LoadAnswersCommand = new AsyncRelayCommand(LoadSelectedAnswersAsync, () => SelectedRow is not null);
-        DecideDeviceCommand = new AsyncRelayCommand(DecideDeviceAsync, onError: SetError);
-        ResendCommand = new AsyncRelayCommand(ResendAsync, onError: SetError);
-        RequestReuploadCommand = new AsyncRelayCommand(RequestReuploadAsync, onError: SetError);
+        DecideDeviceCommand = new AsyncRelayCommand(DecideDeviceAsync, onError: e => CommandFailed("保留设备未确认", e));
+        ResendStartCommand = new AsyncRelayCommand(ResendStartAsync, () => CanResendBatch(CommandEventType.Start),
+            e => CommandFailed("开始指令重发未确认", e));
+        RequestReuploadCommand = new AsyncRelayCommand(RequestReuploadAsync, () => CanResendBatch(CommandEventType.End),
+            e => CommandFailed("补传请求未确认", e));
         RefreshCollectionEventsCommand = new AsyncRelayCommand(() => RefreshCollectionEventsAsync(), onError: SetCollectionError);
         ClearFiltersCommand = new RelayCommand(ClearFilters);
     }
 
     public ObservableCollection<MonitoringRow> Rows { get; } = [];
+    public ObservableCollection<MonitoringRow> PendingStartRows { get; } = [];
     public ObservableCollection<MonitoringRow> UncollectedRows { get; } = [];
     public ObservableCollection<MonitoringCommandRow> SelectedCommands { get; } = [];
     public ObservableCollection<ConflictDeviceRow> SelectedConflictDevices { get; } = [];
@@ -285,6 +299,8 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         set
         {
             if (!SetProperty(ref _connectionReady, value)) return;
+            if (!value) _batchResend?.Cancel();
+            NotifyResendCommands();
             UpdatePolling();
             ExportAttendanceCommand.RaiseCanExecuteChanged();
         }
@@ -430,7 +446,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     public AsyncRelayCommand ExportAttendanceCommand { get; }
     public AsyncRelayCommand LoadAnswersCommand { get; }
     public AsyncRelayCommand DecideDeviceCommand { get; }
-    public AsyncRelayCommand ResendCommand { get; }
+    public AsyncRelayCommand ResendStartCommand { get; }
     public AsyncRelayCommand RequestReuploadCommand { get; }
     public AsyncRelayCommand RefreshCollectionEventsCommand { get; }
     public RelayCommand ClearFiltersCommand { get; }
@@ -497,17 +513,13 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
                     cursor = item.RosterVersion;
                     _collectionCursors[examId] = cursor;
                 }
-                if (events.Count < 100)
-                {
-                    CollectionStatus = $"新增 {added} 条收齐记录（页面保留最近 500 条）。收齐记录只说明当时的名单已全部交卷，之后有考生加入时会重新统计。";
-                    return;
-                }
+                if (events.Count < 100) break;
                 if (cursor == previousCursor)
                 {
                     throw new InvalidOperationException("收齐事件分页未推进；请核对服务器返回的名单版本。");
                 }
             }
-            CollectionStatus = $"新增 {added} 条收齐记录，还有更多记录，稍后会自动继续读取。";
+            CollectionStatus = $"新增 {added} 条收齐记录（页面保留最近 500 条）。";
         }
         catch when (context != _contextVersion || operation != _collectionRequestVersion)
         {
@@ -696,6 +708,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        _batchResend?.Cancel();
         StopCollectionPolling();
         StopMonitoringRefresh();
         _api.ConfigurationChanged -= OnConfigurationChanged;
@@ -710,13 +723,12 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         var invalid = Path.GetInvalidFileNameChars();
         var name = string.IsNullOrWhiteSpace(ExamName) ? "考试" : ExamName.Trim();
         var fileName = new string(name.Select(c => invalid.Contains(c) ? '_' : c).ToArray());
-        var path = _dialogs.SaveExcelFile($"{fileName}_实际参加考试名单.xlsx");
-        if (path is null || !Current()) return;
-
-        _statusIsPlaceholder = false;
-        Status = "正在读取本场实际参加考试名单…";
         try
         {
+            var path = _dialogs.SaveExcelFile($"{fileName}_实际参加考试名单.xlsx");
+            if (path is null || !Current()) return;
+            _statusIsPlaceholder = false;
+            Status = "正在读取本场实际参加考试名单…";
             // 选择保存位置期间仍可能有人加入或退出，选定后再读取整场快照。
             var snapshot = await _api.GetMonitoringSnapshotAsync(examId);
             if (!Current()) return;
@@ -743,7 +755,9 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         }
         catch (Exception error)
         {
-            if (Current()) Status = $"实际参加考试名单导出失败，原文件已保留。{FriendlyErrors.Describe(error)}";
+            if (!Current()) return;
+            Status = $"实际参加考试名单导出失败，原文件已保留。{FriendlyErrors.Describe(error)}";
+            ReportFailure("实际参加考试名单导出失败", Status);
         }
     }
 
@@ -797,6 +811,8 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         Rows.Clear();
         _filteredRows.Clear();
         UncollectedRows.Clear();
+        PendingStartRows.Clear();
+        NotifyResendCommands();
         _actualCount = 0;
         _collectedCount = 0;
         _asOf = null;
@@ -834,15 +850,20 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
             ordered.Add(row);
             byId[row.ParticipationId] = row;
         }
-        // 未回收名单与参试列表是同一批行对象：在任一表格中选中都作用于同一名考生。
+        // 三张表共用同一份快照和行对象。补发范围与上方查询和当前选中行无关。
         var changed = UpdateRows(Rows, ordered);
         if (changed && _hasFilters) UpdateRows(_filteredRows, ordered.Where(MatchesFilter).ToArray());
         var missing = snapshot.UncollectedParticipantIds ?? snapshot.Uncollected.Select(p => p.ParticipationId).ToArray();
-        UpdateRows(UncollectedRows, missing.Select(id => byId[id]).ToArray());
+        var missingChanged = UpdateRows(UncollectedRows, missing.Select(id => byId[id]).ToArray());
+        var pendingChanged = UpdateRows(PendingStartRows, snapshot.Lifecycle == ExamLifecycle.Running
+            ? UncollectedRows.Where(row => Resendable(row, CommandEventType.Start) is not null).ToArray()
+            : []);
         _actualCount = snapshot.ActualCount;
         _collectedCount = snapshot.CollectedCount;
         _asOf = snapshot.AsOf;
+        var stageChanged = _lifecycle != snapshot.Lifecycle;
         _lifecycle = snapshot.Lifecycle;
+        if (missingChanged || pendingChanged || stageChanged) NotifyResendCommands();
         // 自动刷新会重建行对象：安静地选回同一名考生，不覆盖操作者正在填写的裁决与重发输入。
         SelectRow(selectedId is not null && byId.TryGetValue(selectedId, out var restored) ? restored : null,
             fillOperatorInputs: false);
@@ -856,6 +877,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         finally { _applyingSnapshot = false; }
         OnPropertyChanged(nameof(SelectedTableRow));
         OnPropertyChanged(nameof(SelectedUncollectedRow));
+        OnPropertyChanged(nameof(SelectedPendingStartRow));
     }
 
     private static bool UpdateRows(ObservableCollection<MonitoringRow> rows, IReadOnlyList<MonitoringRow> incoming)
@@ -926,36 +948,91 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         }
     }
 
-    /// <summary>未回收名单的补传入口：重发该考生最近一条仍可重发的结束指令（原答卷补传）。</summary>
-    public async Task RequestReuploadAsync()
+    private void NotifyResendCommands()
     {
-        var row = SelectedRow;
-        if (row is null)
+        ResendStartCommand.RaiseCanExecuteChanged();
+        RequestReuploadCommand.RaiseCanExecuteChanged();
+    }
+
+    private static MonitoringCommand? Resendable(MonitoringRow row, CommandEventType type) =>
+        row.AvailableCommands.FirstOrDefault(command => command.EventType == type && command.CanResend);
+
+    private bool CanResendBatch(CommandEventType type) =>
+        !_disposed && ConnectionReady && _batchResend is null &&
+        (type == CommandEventType.Start
+            ? _lifecycle == ExamLifecycle.Running && PendingStartRows.Count > 0
+            : _lifecycle == ExamLifecycle.Ended && UncollectedRows.Count > 0);
+
+    public Task ResendStartAsync() => ResendBatchAsync(CommandEventType.Start);
+    public Task RequestReuploadAsync() => ResendBatchAsync(CommandEventType.End);
+
+    private async Task ResendBatchAsync(CommandEventType type)
+    {
+        if (!CanResendBatch(type)) return;
+        var start = type == CommandEventType.Start;
+        var action = start ? "重发开始指令" : "请求补传（重发结束指令）";
+        var rows = start ? PendingStartRows : UncollectedRows;
+        var examId = ExamId;
+        var stage = _lifecycle;
+        var context = _contextVersion;
+        using var batch = new CancellationTokenSource();
+        _batchResend = batch;
+        NotifyResendCommands();
+        var accepted = 0;
+        var unknown = 0;
+        string? firstError = null;
+        _statusIsPlaceholder = false;
+        // 只对点击时的名单发送。刷新后已回执、结束或更换设备的旧指令不能转发到新设备。
+        var recipients = rows.ToArray();
+        try
         {
-            Status = "请先在未回收名单中选中要补传的考生。";
-            return;
-        }
-        var command = row.AvailableCommands.FirstOrDefault(item => item.EventType == CommandEventType.End && item.CanResend);
-        if (command is null)
-        {
-            // 说出真实原因：答卷已回收同样会让结束指令不可重发，别把考务引到“指令状态”上去找。
-            if (row.CollectionState == "已回收")
+            Status = $"正在{action}，共 {recipients.Length} 人…";
+            foreach (var chunk in recipients.Chunk(8))
             {
-                Status = "该考生的答卷已经回收，无需请求补传。";
-                return;
+                if (batch.IsCancellationRequested || _lifecycle != stage) break;
+                var results = await Task.WhenAll(chunk.Select(SendOneAsync));
+                foreach (var result in results)
+                {
+                    if (result.Accepted) accepted++;
+                    else if (result.Error is not null) { unknown++; firstError ??= result.Error; }
+                }
             }
-            var known = row.AvailableCommands.FirstOrDefault(item => item.EventType == CommandEventType.End);
-            Status = known is null
-                ? "该考生还没有结束指令，无法请求补传。"
-                : "该结束指令已确认或已被拒绝，不能重复请求补传。";
-            return;
         }
-        EventId = command.EventId;
-        ResendParticipationId = row.ParticipationId;
-        ResendDeviceId = row.AuthorizedDeviceId;
-        EntryVersionText = row.EntryVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        AuthorizationVersionText = row.AuthorizationVersion.ToString(System.Globalization.CultureInfo.InvariantCulture);
-        await ResendAsync();
+        finally
+        {
+            _batchResend = null;
+            NotifyResendCommands();
+        }
+        if (_disposed || context != _contextVersion) return;
+        var skipped = recipients.Length - accepted - unknown;
+        Status = $"{action}共 {recipients.Length} 人，服务器已接受 {accepted} 人，未发送 {skipped} 人，结果未确认 {unknown} 人。";
+        if (skipped > 0) Status += "未发送的考生当前无可重发指令，或考试、连接及设备状态已变化。";
+        if (firstError is not null) Status += $"\n{firstError}";
+        ResendCompleted?.Invoke(action + "结果", Status);
+
+        async Task<(bool Accepted, string? Error)> SendOneAsync(MonitoringRow row)
+        {
+            var command = Resendable(row, type);
+            var latest = rows.FirstOrDefault(r => r.ParticipationId == row.ParticipationId);
+            if (command is null || latest is null || latest.EntryVersion != row.EntryVersion ||
+                latest.AuthorizedDeviceId != row.AuthorizedDeviceId || latest.AuthorizationVersion != row.AuthorizationVersion ||
+                Resendable(latest, type)?.EventId != command.EventId) return (false, null);
+            try
+            {
+                var delivery = await _api.ResendCommandAsync(command.EventId, row.ParticipationId, row.EntryVersion,
+                    row.AuthorizedDeviceId, row.AuthorizationVersion, batch.Token);
+                if (delivery.ExamId != examId || delivery.EventId != command.EventId || delivery.EventType != type ||
+                    delivery.ParticipationId != row.ParticipationId || delivery.EntryVersion != row.EntryVersion ||
+                    delivery.TargetDeviceId != row.AuthorizedDeviceId || delivery.TargetAuthorizationVersion != row.AuthorizationVersion ||
+                    delivery.DeliveryAttempt < 1)
+                    return (false, "补发回执与请求不匹配，请核对名单。");
+                return (true, null);
+            }
+            catch (Exception error)
+            {
+                return (false, FriendlyErrors.Describe(error));
+            }
+        }
     }
 
     public async Task ResendAsync()
@@ -981,7 +1058,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         var context = _contextVersion;
         var operation = ++_resendRequestVersion;
         var inputVersion = _resendInputVersion;
-        CommandEventView result;
+        CommandDelivery result;
         try
         {
             result = await _api.ResendCommandAsync(eventId, participationId, entryVersion, deviceId, authorizationVersion);
@@ -995,9 +1072,9 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
             !StringComparer.Ordinal.Equals(result.ExamId, examId) ||
             !StringComparer.Ordinal.Equals(result.ParticipationId, participationId) || result.EntryVersion != entryVersion ||
             !StringComparer.Ordinal.Equals(result.TargetDeviceId, deviceId) ||
-            result.TargetAuthorizationVersion != authorizationVersion || result.DeliveryAttempts < 1)
+            result.TargetAuthorizationVersion != authorizationVersion || result.DeliveryAttempt < 1)
             throw new InvalidOperationException("补发回执与当前考试或请求不匹配，已拒绝应用。");
-        Status = $"已重发指令，等待学生端确认（累计发送 {result.DeliveryAttempts} 次）。";
+        Status = $"已重发指令，等待学生端确认（累计发送 {result.DeliveryAttempt} 次）。";
     }
 
     private bool MatchesFilter(MonitoringRow row)
@@ -1033,6 +1110,11 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     }
 
     private void SetError(Exception exception) => Status = $"操作失败：{FriendlyErrors.Describe(exception)}";
+    private void CommandFailed(string title, Exception error)
+    {
+        SetError(error);
+        ReportFailure(title, Status);
+    }
 
     private void SetCollectionError(Exception exception) =>
         CollectionStatus = $"收齐记录查询失败：{FriendlyErrors.Describe(exception)}";
