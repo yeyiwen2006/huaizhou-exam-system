@@ -26,17 +26,7 @@
                     VerticalAlignment="Center"
                     Margin="18,14">
                 <StackPanel>
-                    <Border Style="{StaticResource LoginBand}">
-                        <StackPanel>
-                            <StackPanel Orientation="Horizontal">
-                                <Path Data="{StaticResource Icon.Logo}" Stroke="{DynamicResource Brush.OnPrimary}"
-                                      Style="{StaticResource Icon.Stroke}" Width="20" Height="20" Margin="0,0,8,0" />
-                                <TextBlock Style="{StaticResource BrandBand.Caption}"
-                                           Text="怀籀传承在线考试系统" VerticalAlignment="Center" />
-                            </StackPanel>
-                            <TextBlock Style="{StaticResource LoginBand.Title}" Text="考生登录" />
-                        </StackPanel>
-                    </Border>
+                    <ContentPresenter Content="考生登录" ContentTemplate="{StaticResource LoginBand.Template}" />
 
                     <StackPanel Margin="28,24,28,20">
                         <controls:ValidatedInput x:Name="HostInput"

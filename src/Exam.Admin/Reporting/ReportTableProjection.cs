@@ -3,8 +3,6 @@ using Exam.Domain.Reporting;
 namespace Exam.Admin.Reporting;
 
 // Presentation-only values. The server result owns ranks, row order, and means.
-public enum ReportTableKind { StudentTotals, SubjectScores, SubjectAnswers, QuestionScores, ClassAverages }
-
 public sealed record ReportTableColumn(string Header, double Width = 120)
 {
     public string DisplayHeader { get; init; } = Header;

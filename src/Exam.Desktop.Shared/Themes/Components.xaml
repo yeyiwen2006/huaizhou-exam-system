@@ -24,6 +24,11 @@
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
     </Style>
 
+    <Style x:Key="CardTitle" TargetType="TextBlock" BasedOn="{StaticResource SectionTitle}">
+        <Setter Property="FontSize" Value="{DynamicResource Font.Size.Subtitle}" />
+        <Setter Property="TextWrapping" Value="Wrap" />
+    </Style>
+
     <!-- 页面主标题 -->
     <Style x:Key="PageTitle" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{DynamicResource Font.Family}" />
@@ -182,6 +187,22 @@
         <Setter Property="Foreground" Value="{DynamicResource Brush.Brand.Caption}" />
         <Setter Property="TextWrapping" Value="Wrap" />
     </Style>
+
+    <!-- 考生和考务登录卡片使用同一块蓝色区域，只传入标题。 -->
+    <DataTemplate x:Key="LoginBand.Template">
+        <Border Style="{StaticResource LoginBand}">
+            <StackPanel>
+                <StackPanel Orientation="Horizontal">
+                    <Path Data="{DynamicResource Icon.Logo}" Stroke="{DynamicResource Brush.OnPrimary}"
+                          Style="{DynamicResource Icon.Stroke}" Width="20" Height="20" Margin="0,0,8,0" />
+                    <TextBlock Style="{StaticResource BrandBand.Caption}"
+                               Foreground="{DynamicResource Brush.Text.OnDark}"
+                               Text="怀籀传承在线考试系统" VerticalAlignment="Center" />
+                </StackPanel>
+                <TextBlock Style="{StaticResource LoginBand.Title}" Text="{Binding}" />
+            </StackPanel>
+        </Border>
+    </DataTemplate>
 
     <!-- 表格固定行（平均分行等）：置于表格下方不随内容滚动 -->
     <Style x:Key="TableFooterRow" TargetType="Border">

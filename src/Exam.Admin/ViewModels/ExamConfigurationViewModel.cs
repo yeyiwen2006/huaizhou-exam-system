@@ -163,7 +163,7 @@ public sealed partial class ExamConfigurationViewModel : BindableBase
         {
             number++;
         }
-        var subject = new SubjectDraftViewModel($"subject-{number}", $"科目{number}", "0");
+        var subject = new SubjectDraftViewModel($"subject-{number}", string.Empty, string.Empty) { IsAdding = true };
         Subjects.Add(subject);
         SelectedSubject = subject;
         AddGroup();
@@ -188,23 +188,37 @@ public sealed partial class ExamConfigurationViewModel : BindableBase
             return;
         }
         var number = 1;
-        while (SelectedSubject.Groups.Any(group =>
-                   StringComparer.Ordinal.Equals(group.GroupId, $"{SelectedSubject.SubjectId}-group-{number}") ||
-                   group.Order == number))
-        {
-            number++;
-        }
+        while (SelectedSubject.Groups.Any(group => group.Order == number)) number++;
+        // 顺序只在科目内编号，题组标识则必须在整场考试中唯一（包括导入的科目）。
+        var id = $"{SelectedSubject.SubjectId}-group-{number}";
+        if (id.Length > 128 || Subjects.Any(s => s.Groups.Any(g => g.GroupId == id)))
+            id = $"group-{Guid.NewGuid():N}";
         var group = new GroupDraftViewModel
         {
-            GroupId = $"{SelectedSubject.SubjectId}-group-{number}",
-            Type = "single",
-            Order = number,
-            QuestionCount = 0,
-            MaxScore = "0"
+            GroupId = id,
+            IsAdding = true,
+            Order = number
         };
         SelectedSubject.Groups.Add(group);
         SelectedSubject.SelectedGroup = group;
+        ValidationSummary = "设置已更改，请填写完整后重新校验。";
+        InstructionsText = InstructionSourceText = string.Empty;
+        InstructionPreview.Clear();
         RemoveGroupCommand.RaiseCanExecuteChanged();
+    }
+
+    // 科目与各题组分别完成填写。离开输入区只收起已填齐的行，值是否合法由校验和保存处理。
+    public void FinishCompletedRows(object? activeRow)
+    {
+        foreach (var subject in Subjects)
+        {
+            if (subject.IsAdding && subject != activeRow &&
+                !string.IsNullOrWhiteSpace(subject.Name) && !string.IsNullOrWhiteSpace(subject.MaxScore))
+                subject.IsAdding = false;
+            foreach (var group in subject.Groups)
+                if (group.IsAdding && group != activeRow && !group.MissingFields().Any())
+                    group.IsAdding = false;
+        }
     }
 
     private void RemoveGroup()
@@ -256,11 +270,40 @@ public sealed partial class ExamConfigurationViewModel : BindableBase
     private void RefreshInstructions()
     {
         var errors = Validate();
+        if (errors.Count > 0)
+        {
+            var missing = MissingRowMessages().ToArray();
+            if (missing.Length > 0)
+            {
+                ValidationSummary = string.Join(Environment.NewLine, missing);
+                InstructionsText = "科目和题组尚未填完，请补齐后重新校验。";
+                UpdateInstructionPreview();
+                return;
+            }
+        }
         ValidationSummary = errors.Count == 0
             ? "校验成功。"
             : string.Join(Environment.NewLine, errors.Select(error => $"• {error}"));
         InstructionsText = BuildInstructions();
         UpdateInstructionPreview();
+    }
+
+    private IEnumerable<string> MissingRowMessages()
+    {
+        for (var i = 0; i < Subjects.Count; i++)
+        {
+            var subject = Subjects[i];
+            var label = string.IsNullOrWhiteSpace(subject.Name) ? $"第 {i + 1} 个科目" : $"科目“{subject.Name}”";
+            if (string.IsNullOrWhiteSpace(subject.Name)) yield return $"• {label}未填写科目名称。";
+            if (string.IsNullOrWhiteSpace(subject.MaxScore)) yield return $"• {label}未填写满分。";
+            foreach (var group in subject.Groups)
+            {
+                var fields = string.Join("、", group.MissingFields());
+                if (fields.Length == 0) continue;
+                var name = string.IsNullOrWhiteSpace(group.Name) ? $"第 {group.Order} 个题组" : $"题组“{group.Name}”";
+                yield return $"• {label}{name}未填写{fields}。";
+            }
+        }
     }
 
     /// <summary>
@@ -355,6 +398,7 @@ public sealed partial class ExamConfigurationViewModel : BindableBase
 
 public sealed class SubjectDraftViewModel : BindableBase
 {
+    private bool _isAdding;
     private string _subjectId;
     private string _name;
     private string _maxScore;
@@ -367,6 +411,7 @@ public sealed class SubjectDraftViewModel : BindableBase
         _maxScore = maxScore;
     }
 
+    public bool IsAdding { get => _isAdding; internal set => SetProperty(ref _isAdding, value); }
     public string SubjectId { get => _subjectId; set => SetProperty(ref _subjectId, value); }
     public string Name { get => _name; set => SetProperty(ref _name, value); }
     public string MaxScore { get => _maxScore; set => SetProperty(ref _maxScore, value); }
@@ -376,23 +421,46 @@ public sealed class SubjectDraftViewModel : BindableBase
 
 public sealed class GroupDraftViewModel : BindableBase
 {
+    private bool _isAdding;
     private string _groupId = string.Empty;
-    private string _name = "一、单项选择题";
-    private bool _useDefaultName = true;
-    private string _type = "single";
+    private string _name = string.Empty;
+    private bool _useDefaultName;
+    private string _type = string.Empty;
     private int _order = 1;
     private int _questionCount;
     private string _orderText = "1";
-    private string _questionCountText = "0";
-    private string _maxScore = "0";
+    private string _questionCountText = string.Empty;
+    private string _maxScore = string.Empty;
     private bool _allowAbstain;
-    private string _correct = "1";
-    private string _oneBlank = "0";
-    private string _oneWrong = "0";
-    private string _allCorrect = "1";
-    private string _partialCorrect = "0";
-    private string _multipleBlank = "0";
-    private string _multipleWrong = "0";
+    private string _correct = string.Empty;
+    private string _oneBlank = string.Empty;
+    private string _oneWrong = string.Empty;
+    private string _allCorrect = string.Empty;
+    private string _partialCorrect = string.Empty;
+    private string _multipleBlank = string.Empty;
+    private string _multipleWrong = string.Empty;
+
+    public bool IsAdding { get => _isAdding; internal set => SetProperty(ref _isAdding, value); }
+    internal IEnumerable<string> MissingFields()
+    {
+        if (string.IsNullOrWhiteSpace(Name)) yield return "题组名";
+        if (string.IsNullOrWhiteSpace(Type)) yield return "题型";
+        if (string.IsNullOrWhiteSpace(QuestionCountText)) yield return "题量";
+        if (string.IsNullOrWhiteSpace(MaxScore)) yield return "满分";
+        if (Type is "single" or "indeterminate")
+        {
+            if (string.IsNullOrWhiteSpace(Correct)) yield return "选对得分";
+            if (string.IsNullOrWhiteSpace(OneBlank)) yield return "一个正确答案时的不选得分";
+            if (string.IsNullOrWhiteSpace(OneWrong)) yield return "一个正确答案时的选错得分";
+        }
+        if (Type is "multiple" or "indeterminate")
+        {
+            if (string.IsNullOrWhiteSpace(AllCorrect)) yield return "全部选对得分";
+            if (string.IsNullOrWhiteSpace(PartialCorrect)) yield return "选对但不全得分";
+            if (string.IsNullOrWhiteSpace(MultipleBlank)) yield return "多个正确答案时的不选得分";
+            if (string.IsNullOrWhiteSpace(MultipleWrong)) yield return "多个正确答案时的选错得分";
+        }
+    }
 
     public string GroupId { get => _groupId; set => SetProperty(ref _groupId, value); }
     public string Name
@@ -400,7 +468,7 @@ public sealed class GroupDraftViewModel : BindableBase
         get => _name;
         set
         {
-            _useDefaultName = value == DefaultName || value == $"{Order}、{TypeLabel}";
+            _useDefaultName = !IsAdding && (value == DefaultName || value == $"{Order}、{TypeLabel}");
             SetProperty(ref _name, value);
         }
     }
@@ -409,7 +477,7 @@ public sealed class GroupDraftViewModel : BindableBase
         get => _type;
         set
         {
-            if (!SetProperty(ref _type, value)) return;
+            if (!SetProperty(ref _type, value ?? string.Empty)) return;
             OnPropertyChanged(nameof(TypeLabel));
             UpdateDefaultName();
         }

@@ -1,6 +1,5 @@
 using System.Windows;
 using System.Windows.Controls;
-using System.Windows.Media;
 
 namespace Exam.Desktop.Shared.Controls;
 
@@ -57,7 +56,7 @@ public partial class StatusPill : UserControl
             StatusLevel.Danger => ("Brush.Danger", "Brush.Danger.Soft"),
             _ => ("Brush.Text.Secondary", "Brush.Surface.Alt"),
         };
-        Label.Foreground = (Brush)FindResource(fg);
-        Root.Background = (Brush)FindResource(soft);
+        Label.SetResourceReference(TextBlock.ForegroundProperty, fg);
+        Root.SetResourceReference(Border.BackgroundProperty, soft);
     }
 }

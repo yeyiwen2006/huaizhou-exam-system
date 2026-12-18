@@ -7,48 +7,142 @@ using Exam.Desktop.Shared.Controls;
 namespace Exam.Admin.ViewModels;
 
 /// <summary>考务账号管理（仅管理员）：查看全部账号，批准新注册的账号，停用或重新启用账号。</summary>
-public sealed class OperatorAccountsViewModel : BindableBase
+public sealed class OperatorAccountsViewModel : BindableBase, IDisposable
 {
     private readonly AdminApiClient _api;
-    private string _status = "管理员登录后可在此批准或停用考务账号。";
+    private string _status = string.Empty;
     private long _generation;
+    private CancellationTokenSource? _session;
+    private readonly HashSet<string> _marked = new(StringComparer.OrdinalIgnoreCase);
+    private bool _isPageActive;
+    private int _unreadCount;
 
     public OperatorAccountsViewModel(AdminApiClient api)
     {
         _api = api;
         RefreshCommand = new AsyncRelayCommand(RefreshAsync, () => _api.IsAdministrator, SetError);
-        _api.ConfigurationChanged += (_, _) =>
-        {
-            _generation++;
-            Accounts.Clear();
-            Status = "管理员登录后可在此批准或停用考务账号。";
-            RefreshCommand.RaiseCanExecuteChanged();
-        };
+        _api.ConfigurationChanged += OnConfigurationChanged;
     }
 
     public ObservableCollection<OperatorAccountRowViewModel> Accounts { get; } = [];
     public AsyncRelayCommand RefreshCommand { get; }
     public string Status { get => _status; private set => SetProperty(ref _status, value); }
 
-    public void NotifyLoginChanged() => RefreshCommand.RaiseCanExecuteChanged();
+    public int UnreadCount
+    {
+        get => _unreadCount;
+        private set { if (SetProperty(ref _unreadCount, value)) OnPropertyChanged(nameof(HasUnread)); }
+    }
+    public bool HasUnread => UnreadCount > 0;
+    public bool IsPageActive
+    {
+        get => _isPageActive;
+        set
+        {
+            if (!SetProperty(ref _isPageActive, value)) return;
+            if (value) UnreadCount = 0;
+            if (_session is not null && value) _ = UpdateAsync(_session.Token);
+        }
+    }
+
+    private void OnConfigurationChanged(object? sender, EventArgs e) => NotifyLoginChanged(false);
+
+    public void NotifyLoginChanged(bool connected)
+    {
+        _generation++;
+        _session?.Cancel();
+        _session = null;
+        UnreadCount = 0;
+        _marked.Clear();
+        Accounts.Clear();
+        Status = string.Empty;
+        RefreshCommand.RaiseCanExecuteChanged();
+        if (!connected || !_api.IsAdministrator) return;
+        _session = new CancellationTokenSource();
+        _ = PollAsync(_session);
+    }
+
+    private async Task PollAsync(CancellationTokenSource session)
+    {
+        using (session)
+        {
+            try
+            {
+                while (!session.IsCancellationRequested)
+                {
+                    await UpdateAsync(session.Token);
+                    await Task.Delay(TimeSpan.FromSeconds(5), session.Token);
+                }
+            }
+            catch (OperationCanceledException) when (session.IsCancellationRequested) { }
+        }
+    }
+
+    private async Task UpdateAsync(CancellationToken ct)
+    {
+        try
+        {
+            if (IsPageActive) await LoadAccountsAsync(ct);
+            else
+            {
+                var generation = _generation;
+                var count = await _api.CountUnreadApprovalsAsync(ct);
+                if (!ct.IsCancellationRequested && !IsPageActive && generation == _generation)
+                    UnreadCount = count.Unread;
+            }
+        }
+        catch (Exception error)
+        {
+            // 后台刷新失败保留上次数字和账号列表，不弹窗。
+            if (!ct.IsCancellationRequested && IsPageActive) SetError(error);
+        }
+    }
 
     public async Task RefreshAsync()
     {
+        await LoadAccountsAsync(_session?.Token ?? CancellationToken.None);
+    }
+
+    private async Task LoadAccountsAsync(CancellationToken ct)
+    {
         var generation = ++_generation;
-        Status = "正在读取考务账号…";
-        var accounts = await _api.ListOperatorsAsync();
-        if (generation != _generation) return;
-        Accounts.Clear();
-        foreach (var account in accounts)
-            Accounts.Add(new OperatorAccountRowViewModel(account, _api.OperatorId, status => SetStatusAsync(account.Username, status), SetError));
-        var pending = Accounts.Count(item => item.Account.Status == OperatorStatus.Pending);
-        Status = pending == 0 ? $"共 {Accounts.Count} 个考务账号。" : $"共 {Accounts.Count} 个考务账号，其中 {pending} 个等待批准。";
+        var accounts = await _api.ListOperatorsAsync(ct);
+        if (ct.IsCancellationRequested || generation != _generation) return;
+        if (!Accounts.Select(row => row.Account).SequenceEqual(accounts))
+        {
+            Accounts.Clear();
+            foreach (var account in accounts)
+                Accounts.Add(new OperatorAccountRowViewModel(account, _api.OperatorId, status => SetStatusAsync(account.Username, status), SetError));
+        }
+        Status = string.Empty;
+        if (!IsPageActive) return;
+        var visible = accounts.Where(a => a.Status == OperatorStatus.Pending && !_marked.Contains(a.Username))
+            .Select(a => a.Username).ToArray();
+        if (visible.Length == 0) return;
+        await _api.ReadApprovalsAsync(visible, ct);
+        if (!ct.IsCancellationRequested) _marked.UnionWith(visible);
+    }
+
+    public void Dispose()
+    {
+        _api.ConfigurationChanged -= OnConfigurationChanged;
+        _session?.Cancel();
+        _session = null;
+        _generation++;
     }
 
     private async Task SetStatusAsync(string username, OperatorStatus status)
     {
-        await _api.SetOperatorStatusAsync(username, status);
-        await RefreshAsync();
+        var generation = _api.Generation;
+        try { await _api.SetOperatorStatusAsync(username, status); }
+        catch (Exception error)
+        {
+            if (generation != _api.Generation) return;
+            SetError(error);
+            ReportFailure("考务账号状态修改未完成", Status);
+            return;
+        }
+        if (generation == _api.Generation) await RefreshAsync();
     }
 
     private void SetError(Exception exception) => Status = $"操作未完成：{FriendlyErrors.Describe(exception)}";

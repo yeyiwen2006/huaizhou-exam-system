@@ -10,7 +10,7 @@
                       StrokeThickness="1.6" Stretch="Uniform" Width="22" Height="26"/>
             </Border>
             <TextBlock x:Name="UnavailableText" Text="报表尚未开放" TextAlignment="Center"
-                       Style="{DynamicResource SectionTitle}"/>
+                       Style="{DynamicResource CardTitle}"/>
             <TextBlock Text="考试结束、答卷收齐并完成计分后，成绩将在这里呈现。" TextAlignment="Center"
                        Style="{DynamicResource CaptionText}" Margin="0,6,0,0" MaxWidth="400"/>
         </StackPanel>

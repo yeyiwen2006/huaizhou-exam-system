@@ -10,14 +10,13 @@ namespace Exam.Admin.ViewModels;
 public sealed class ActivationRoomViewModel : BindableBase, IDisposable
 {
     private readonly AdminApiClient _api;
-    private string _newGroupName = string.Empty, _selectedGroupName = string.Empty;
     private string _activationRequestId = string.Empty, _approvalRoomGroupId = string.Empty, _queryDeviceId = string.Empty;
     private string? _filterRoomGroupId;
     private string _appliedDirectoryQuery = string.Empty;
     private string? _appliedDirectoryFilter;
     private string _moveToRoomGroupId = string.Empty;
     private bool _rebuildingChoices;
-    private string _status = "读取服务器试场和设备目录，查看已连接的学生端和当前考生。";
+    private string _status = string.Empty;
     private string _directoryStatus = "尚未读取服务器设备目录。";
     private RoomGroupDraft? _selectedGroup;
     private ActivationPendingRow? _selectedPendingRequest;
@@ -30,8 +29,6 @@ public sealed class ActivationRoomViewModel : BindableBase, IDisposable
     {
         _api = api;
         _api.ConfigurationChanged += OnConnectionChanged;
-        AddGroupCommand = new AsyncRelayCommand(AddGroupAsync, () => CanEditDirectory);
-        RenameGroupCommand = new AsyncRelayCommand(RenameGroupAsync, () => CanEditDirectory && SelectedGroup is { Version: > 0 });
         RemoveGroupCommand = new AsyncRelayCommand(RemoveGroupAsync, () => CanEditDirectory && SelectedGroup is { Version: > 0 });
         ApproveCommand = new AsyncRelayCommand(ApproveAsync, () => !_busy && !_disposed);
         QueryDeviceCommand = new AsyncRelayCommand(QueryDeviceAsync, () => CanReadDirectory);
@@ -53,8 +50,6 @@ public sealed class ActivationRoomViewModel : BindableBase, IDisposable
     private bool Ready => !_disposed && !_busy && _api.IsConfigured;
     private bool CanReadDirectory => Ready && (!_reading || _backgroundReading);
     public bool CanEditDirectory => CanReadDirectory && _groupsLoaded;
-    public string NewGroupName { get => _newGroupName; set => SetProperty(ref _newGroupName, value); }
-    public string SelectedGroupName { get => _selectedGroupName; set => SetProperty(ref _selectedGroupName, value); }
     public string ActivationRequestId { get => _activationRequestId; set => SetProperty(ref _activationRequestId, value ?? string.Empty); }
     public string ApprovalRoomGroupId
     {
@@ -94,7 +89,7 @@ public sealed class ActivationRoomViewModel : BindableBase, IDisposable
     public RoomGroupDraft? SelectedGroup
     {
         get => _selectedGroup;
-        set { if (SetProperty(ref _selectedGroup, value)) { SelectedGroupName = value?.Name ?? string.Empty; NotifyCommands(); } }
+        set { if (SetProperty(ref _selectedGroup, value)) NotifyCommands(); }
     }
     public ActivationPendingRow? SelectedPendingRequest
     {
@@ -120,8 +115,6 @@ public sealed class ActivationRoomViewModel : BindableBase, IDisposable
             }
         }
     }
-    public AsyncRelayCommand AddGroupCommand { get; }
-    public AsyncRelayCommand RenameGroupCommand { get; }
     public AsyncRelayCommand RemoveGroupCommand { get; }
     public AsyncRelayCommand ApproveCommand { get; }
     public AsyncRelayCommand QueryDeviceCommand { get; }
@@ -260,29 +253,61 @@ public sealed class ActivationRoomViewModel : BindableBase, IDisposable
         finally { if (context == _context && operation == _directoryOperation) { _reading = _backgroundReading = false; NotifyCommands(); } }
     }
 
-    public async Task AddGroupAsync()
+    public RoomGroupDraft? BeginAddRoom()
     {
-        if (!CanEditDirectory) return;
-        var name = NewGroupName.Trim();
-        if (name.Length == 0) { Status = "分组名称不能为空。"; return; }
-        await MutateAsync(() => _api.CreateRoomGroupAsync(name), result =>
+        if (!CanEditDirectory) return null;
+        var draft = Groups.FirstOrDefault(x => x.IsNew);
+        if (draft is null)
         {
-            ApplyGroup(result);
-            SelectedGroup = Groups.Single(x => x.RoomGroupId == result.GroupId);
-            if (NewGroupName.Trim() == name) NewGroupName = string.Empty;
-        }, "试场已保存到服务器。");
+            draft = new RoomGroupDraft("", "");
+            Groups.Add(draft);
+        }
+        SelectedGroup = draft;
+        return draft;
     }
-    public async Task RenameGroupAsync()
+
+    public void CancelRoomEdit(RoomGroupDraft group)
     {
-        if (!CanEditDirectory || SelectedGroup is not { Version: > 0 } group) return;
-        var name = SelectedGroupName.Trim();
-        if (name.Length == 0) { Status = "分组名称不能为空。"; return; }
-        await MutateAsync(() => _api.RenameRoomGroupAsync(group.RoomGroupId, group.Version, name), result =>
+        group.ResetEdit();
+        if (!group.IsNew) return;
+        if (SelectedGroup == group) SelectedGroup = null;
+        Groups.Remove(group);
+    }
+
+    public async Task SaveRoomNameAsync(RoomGroupDraft group)
+    {
+        if (!Groups.Contains(group) || group.Saving) return;
+        var name = group.EditName.Trim();
+        if (name == group.Name || name.Length == 0)
         {
-            if (result.GroupId != group.RoomGroupId) throw new InvalidDataException("改名回执不属于所选试场。");
-            ApplyGroup(result);
-            foreach (var device in Devices.Where(x => x.RoomGroupId == result.GroupId)) device.RoomGroupName = result.Name;
-        }, "试场名称已保存到服务器。");
+            CancelRoomEdit(group);
+            if (name.Length == 0 && !group.IsNew) ReportFailure("试场名称未保存", "试场名称不能为空，已保留原名称。");
+            return;
+        }
+        if (!CanEditDirectory || group.EditVersion != group.Version)
+        {
+            CancelRoomEdit(group);
+            ReportFailure("试场名称未保存", "试场目录已变化或暂时不可用，请刷新后重新编辑。");
+            return;
+        }
+        group.Saving = true;
+        try
+        {
+            await MutateAsync(() => group.IsNew
+                ? _api.CreateRoomGroupAsync(name)
+                : _api.RenameRoomGroupAsync(group.RoomGroupId, group.Version, name), result =>
+            {
+                if (!group.IsNew && result.GroupId != group.RoomGroupId) throw new InvalidDataException("改名回执不属于所选试场。");
+                ApplyGroup(result);
+                if (group.IsNew) SelectedGroup = Groups.Single(x => x.RoomGroupId == result.GroupId);
+                foreach (var device in Devices.Where(x => x.RoomGroupId == result.GroupId)) device.RoomGroupName = result.Name;
+            }, "试场名称已保存到服务器。", failureTitle: "试场名称未保存");
+        }
+        finally
+        {
+            CancelRoomEdit(group);
+            group.Saving = false;
+        }
     }
     public async Task RemoveGroupAsync()
     {
@@ -294,7 +319,7 @@ public sealed class ActivationRoomViewModel : BindableBase, IDisposable
             if (item is not null) Groups.Remove(item);
             SelectedGroup = null;
             RebuildChoices();
-        }, "服务器已确认空组并删除；非空组不会被删除。");
+        }, "已删除空试场。", failureTitle: "无法删除试场");
     }
 
     public async Task ApproveAsync()
@@ -324,7 +349,6 @@ public sealed class ActivationRoomViewModel : BindableBase, IDisposable
     {
         if (!CanEditDirectory) return;
         var rows = Devices.Where(x => x.IsSelected).ToArray();
-        if (rows.Length == 0 && SelectedDevice is not null) rows = [SelectedDevice];
         if (rows.Length is < 1 or > 2000) { Status = "请勾选 1 至 2000 台设备后再转组。"; return; }
         if (rows.Any(x => x.Version < 1)) { Status = "设备尚未取得服务器版本，请重新读取目录。"; return; }
         var target = string.IsNullOrWhiteSpace(MoveToRoomGroupId) ? null : MoveToRoomGroupId;
@@ -332,7 +356,7 @@ public sealed class ActivationRoomViewModel : BindableBase, IDisposable
         var context = _context;
         var moved = await MutateAsync(() => _api.MoveDevicesAsync(target,
             rows.Select(x => new DeviceMoveTarget(x.ClientNumber, x.Version)).ToArray(), "考务调整试场"), _ => { _groupsLoaded = false; },
-            "服务器已整批保存转组，正在重新读取版本与归属。");
+            "服务器已整批保存转组，正在重新读取版本与归属。", movingDevices: true);
         if (moved && context == _context)
         {
             await RefreshDirectoryCoreAsync(CancellationToken.None, silent: false);
@@ -361,7 +385,8 @@ public sealed class ActivationRoomViewModel : BindableBase, IDisposable
         catch (Exception error) { SetError(error); }
     }
 
-    private async Task<bool> MutateAsync<T>(Func<Task<T>> action, Action<T> apply, string success)
+    private async Task<bool> MutateAsync<T>(Func<Task<T>> action, Action<T> apply, string success,
+        bool movingDevices = false, string failureTitle = "设备与试场操作未完成")
     {
         if (!Ready) return false;
         var context = _context;
@@ -379,14 +404,26 @@ public sealed class ActivationRoomViewModel : BindableBase, IDisposable
             return true;
         }
         catch when (context != _context) { return false; }
-        catch (Exception error) { SetError(error); return false; }
+        catch (Exception error)
+        {
+            SetError(error);
+            if (error is AdminApiException { MutationRejected: true } rejection)
+            {
+                var reason = FriendlyErrors.DescribeRoomRejection(rejection);
+                ReportFailure(movingDevices ? "设备转移失败" : failureTitle,
+                    movingDevices ? $"整批设备仍保留在原试场。\n{reason}" : reason);
+            }
+            else if (movingDevices)
+                ReportFailure("设备转移结果待确认", $"{FriendlyErrors.Describe(error)}\n请刷新设备目录核对转移结果。若转移失败，整批设备仍保留在原试场。");
+            else
+                ReportFailure(failureTitle, Status);
+            return false;
+        }
         finally { if (context == _context) { _busy = false; NotifyCommands(); } }
     }
 
     private void ApplyGroups(IReadOnlyList<RoomGroup> groups)
     {
-        var editedName = SelectedGroupName;
-        var previousName = SelectedGroup?.Name;
         var existing = Groups.ToDictionary(row => row.RoomGroupId, StringComparer.Ordinal);
         var rows = groups.Select(group =>
         {
@@ -394,10 +431,10 @@ public sealed class ActivationRoomViewModel : BindableBase, IDisposable
                 return new RoomGroupDraft(group.GroupId, group.Name, group.Version, group.DeviceCount);
             row.UpdateFrom(group);
             return row;
-        }).ToArray();
+        }).ToList();
+        if (existing.TryGetValue("", out var draft)) rows.Add(draft);
         SynchronizeRows(Groups, rows);
         if (SelectedGroup is not null && !Groups.Contains(SelectedGroup)) SelectedGroup = null;
-        else if (SelectedGroup is not null && editedName == previousName) SelectedGroupName = SelectedGroup.Name;
         RebuildChoices();
     }
     private void ApplyGroup(RoomGroup group)
@@ -406,7 +443,6 @@ public sealed class ActivationRoomViewModel : BindableBase, IDisposable
         var previous = Groups.FirstOrDefault(x => x.RoomGroupId == group.GroupId);
         if (previous is null) Groups.Add(new(group.GroupId, group.Name, group.Version, group.DeviceCount));
         else previous.UpdateFrom(group);
-        if (SelectedGroup?.RoomGroupId == group.GroupId) SelectedGroupName = group.Name;
         RebuildChoices();
     }
     private void RebuildChoices()
@@ -417,8 +453,9 @@ public sealed class ActivationRoomViewModel : BindableBase, IDisposable
         _rebuildingChoices = true;
         try
         {
-            SynchronizeChoices(GroupChoices, [new("", "未确定试场"), .. Groups.Select(group => new RoomGroupChoice(group.RoomGroupId, group.Name))]);
-            SynchronizeChoices(FilterChoices, [new(null, "全部试场"), new("", "未确定试场"), .. Groups.Select(group => new RoomGroupChoice(group.RoomGroupId, group.Name))]);
+            var saved = Groups.Where(group => group.Version > 0);
+            SynchronizeChoices(GroupChoices, [new("", "（不属于任何试场）"), .. saved.Select(group => new RoomGroupChoice(group.RoomGroupId, group.Name))]);
+            SynchronizeChoices(FilterChoices, [new(null, "全部试场"), new("", "未确定试场"), .. saved.Select(group => new RoomGroupChoice(group.RoomGroupId, group.Name))]);
             ApprovalRoomGroupId = Groups.Any(x => x.RoomGroupId == approval) ? approval : "";
             MoveToRoomGroupId = Groups.Any(x => x.RoomGroupId == move) ? move : "";
             FilterRoomGroupId = filter is null || filter == "" || Groups.Any(x => x.RoomGroupId == filter) ? filter : null;
@@ -477,7 +514,7 @@ public sealed class ActivationRoomViewModel : BindableBase, IDisposable
     private void NotifyCommands()
     {
         OnPropertyChanged(nameof(CanEditDirectory));
-        AddGroupCommand?.RaiseCanExecuteChanged(); RenameGroupCommand?.RaiseCanExecuteChanged(); RemoveGroupCommand?.RaiseCanExecuteChanged();
+        RemoveGroupCommand?.RaiseCanExecuteChanged();
         QueryDeviceCommand?.RaiseCanExecuteChanged(); RefreshDirectoryCommand?.RaiseCanExecuteChanged(); RefreshPendingCommand?.RaiseCanExecuteChanged();
         ApproveCommand?.RaiseCanExecuteChanged(); MoveDevicesCommand?.RaiseCanExecuteChanged(); DeviceHistoryCommand?.RaiseCanExecuteChanged();
         SelectAllDevicesCommand?.RaiseCanExecuteChanged(); ClearDeviceSelectionCommand?.RaiseCanExecuteChanged();
@@ -490,10 +527,10 @@ public sealed class ActivationRoomViewModel : BindableBase, IDisposable
         _busy = _reading = _backgroundReading = _groupsLoaded = false;
         PendingRequests.Clear(); Devices.Clear(); Groups.Clear(); DeviceHistory.Clear();
         SelectedPendingRequest = null; SelectedDevice = null; SelectedGroup = null;
-        ActivationRequestId = ApprovalRoomGroupId = QueryDeviceId = NewGroupName = SelectedGroupName = MoveToRoomGroupId = string.Empty;
+        ActivationRequestId = ApprovalRoomGroupId = QueryDeviceId = MoveToRoomGroupId = string.Empty;
         FilterRoomGroupId = null; RebuildChoices();
         DirectoryStatus = "尚未读取当前服务器的设备目录。";
-        Status = "连接已更换，旧试场、设备、查询结果和操作输入已清除。";
+        Status = string.Empty;
         NotifyCommands();
     }
     public void Dispose()
@@ -508,13 +545,38 @@ public sealed class ActivationRoomViewModel : BindableBase, IDisposable
 public sealed class RoomGroupDraft(string roomGroupId, string name, long version = 0, int deviceCount = 0) : BindableBase
 {
     private string _name = name;
+    private string? _editName;
+    public bool IsNew => RoomGroupId.Length == 0;
+    internal bool Saving { get; set; }
+    internal long EditVersion { get; private set; }
+    public string EditName
+    {
+        get => _editName ?? Name;
+        set
+        {
+            if (_editName is null) EditVersion = Version;
+            SetProperty(ref _editName, value);
+        }
+    }
+    internal void ResetEdit()
+    {
+        _editName = null;
+        OnPropertyChanged(nameof(EditName));
+    }
     private long _version = version;
     private int _deviceCount = deviceCount;
     public string RoomGroupId { get; } = roomGroupId;
     public string Name { get => _name; private set => SetProperty(ref _name, value); }
     public long Version { get => _version; private set => SetProperty(ref _version, value); }
     public int DeviceCount { get => _deviceCount; private set => SetProperty(ref _deviceCount, value); }
-    public void UpdateFrom(RoomGroup group) { Name = group.Name; Version = group.Version; DeviceCount = group.DeviceCount; }
+    public void UpdateFrom(RoomGroup group)
+    {
+        var changed = Name != group.Name;
+        Name = group.Name;
+        Version = group.Version;
+        DeviceCount = group.DeviceCount;
+        if (changed && _editName is null) OnPropertyChanged(nameof(EditName));
+    }
 }
 public sealed class RoomGroupChoice(string? roomGroupId, string name) : BindableBase
 {

@@ -13,6 +13,7 @@ public sealed partial class ReportPageViewModel : BindableBase, IDisposable
     private readonly IFileDialogService _files;
     private readonly DispatcherTimer _timer = new() { Interval = TimeSpan.FromSeconds(1) };
     private CancellationTokenSource _context = new();
+    private CancellationTokenSource? _export;
     private string _examId = string.Empty;
     private string _status = "请选择已结束的考试。";
     private string? _snapshot;
@@ -27,14 +28,17 @@ public sealed partial class ReportPageViewModel : BindableBase, IDisposable
     {
         _api = api; _files = files;
         RefreshCommand = new AsyncRelayCommand(RefreshAsync, () => !_disposed && _connected && !_busy && !string.IsNullOrWhiteSpace(ExamId));
-        ExportCommand = new AsyncRelayCommand(ExportAsync, () => !_disposed && _connected && !_busy && Session.HasTables && _snapshot is not null);
-        CancelCommand = new RelayCommand(() => { _autoLoad = false; Reset("操作已取消，请手动刷新报表。"); }, () => !_disposed && _busy);
+        ExportCommand = new AsyncRelayCommand(ExportAsync, CanExport);
+        ExportCurrentCommand = new AsyncRelayCommand(ExportCurrentAsync, () => CanExport() && Session.SelectedTable is not null);
+        CancelCommand = new RelayCommand(Cancel, () => !_disposed && _busy && _export?.IsCancellationRequested != true);
         _api.ConfigurationChanged += ConfigurationChanged;
         _timer.Tick += Tick;
     }
     public AsyncRelayCommand RefreshCommand { get; }
     public AsyncRelayCommand ExportCommand { get; }
+    public AsyncRelayCommand ExportCurrentCommand { get; }
     public RelayCommand CancelCommand { get; }
+    public string CancelLabel => _export is null ? "取消加载" : "取消导出";
     public string ExamId { get => _examId; set { if (SetProperty(ref _examId, value)) { _autoLoad = true; Reset("考试已切换，请刷新报表。"); } } }
     public string Status { get => _status; private set => SetProperty(ref _status, value); }
     public IReadOnlyList<ReportMissingParticipant> MissingParticipants
@@ -46,11 +50,33 @@ public sealed partial class ReportPageViewModel : BindableBase, IDisposable
     public bool ConnectionReady { get => _connected; set { if (SetProperty(ref _connected, value)) { _autoLoad = true; Reset("连接状态已变化，请刷新报表。"); UpdateTimer(); } } }
     public bool IsPageActive { get => _active; set { if (SetProperty(ref _active, value)) { _autoLoad = true; if (!value) Reset("报表页已关闭，请刷新报表。"); UpdateTimer(); } } }
     private void UpdateTimer() { if (_connected && _active && !_disposed) _timer.Start(); else _timer.Stop(); }
-    private void Commands() { RefreshCommand.RaiseCanExecuteChanged(); ExportCommand.RaiseCanExecuteChanged(); CancelCommand.RaiseCanExecuteChanged(); NotifyPresentation(); }
+    private bool CanExport() => !_disposed && _connected && !_busy && Session.HasTables && _snapshot is not null;
+    private void Commands()
+    {
+        RefreshCommand.RaiseCanExecuteChanged();
+        ExportCommand.RaiseCanExecuteChanged();
+        ExportCurrentCommand.RaiseCanExecuteChanged();
+        CancelCommand.RaiseCanExecuteChanged();
+        OnPropertyChanged(nameof(CancelLabel));
+        NotifyPresentation();
+    }
+    private void Cancel()
+    {
+        if (_export is { } export)
+        {
+            // 单独中止导出，保留当前报表、选中的表格、查询和后台版本更新。
+            export.Cancel();
+            CancelCommand.RaiseCanExecuteChanged();
+            return;
+        }
+        _autoLoad = false;
+        Reset("加载已取消，请手动刷新报表。");
+    }
     private void ConfigurationChanged(object? sender, EventArgs e) => Reset("身份或服务器已变化，请重新加载报表。");
     private void Reset(string reason)
     {
         _generation++;
+        _export = null;
         var old = _context; _context = new(); old.Cancel(); old.Dispose();
         _snapshot = null; _observedStatus = null; Session.Invalidate(); MissingParticipants = []; _busy = false; Status = reason; Commands();
     }
@@ -65,6 +91,7 @@ public sealed partial class ReportPageViewModel : BindableBase, IDisposable
         if (_busy || !_connected || string.IsNullOrWhiteSpace(ExamId) || _disposed) return;
         var generation = _generation; var exam = ExamId; var token = _context.Token;
         var ticket = Session.BeginLoad(exam);
+        Status = "正在加载成绩表…";
         _autoLoad = true; _snapshot = null; _observedStatus = null; _busy = true; Commands();
         try
         {
@@ -85,27 +112,62 @@ public sealed partial class ReportPageViewModel : BindableBase, IDisposable
         catch (Exception) { if (generation == _generation) { Session.TryFail(ticket); Status = "报表加载失败，请检查连接并重新刷新。"; } }
         finally { if (generation == _generation) { _busy = false; Commands(); } }
     }
-    public async Task ExportAsync()
+    public Task ExportAsync() => ExportAsync(currentOnly: false);
+    public Task ExportCurrentAsync() => ExportAsync(currentOnly: true);
+
+    private async Task ExportAsync(bool currentOnly)
     {
-        if (_busy || _snapshot is null || !_connected || _disposed || Session.SelectedTable is not { } table) return;
-        var generation = _generation; var exam = ExamId; var snapshot = _snapshot; var token = _context.Token;
+        if (!CanExport() || _snapshot is not { } snapshot || Session.PublishedResult is not { } report) return;
+        var table = currentOnly ? Session.SelectedTable : null;
+        if (currentOnly && table is null) return;
+        var generation = _generation;
+        var exam = ExamId;
+        using var export = CancellationTokenSource.CreateLinkedTokenSource(_context.Token);
+        _export = export;
+        var token = export.Token;
         _busy = true; Commands();
         try
         {
             var examName = string.IsNullOrWhiteSpace(ExamName) ? "考试" : ExamName.Trim();
             var invalidCharacters = Path.GetInvalidFileNameChars();
-            var fileName = new string($"{examName}_{table.Title}".Select(character =>
+            var fileName = new string($"{examName}_{table?.Title ?? "全部成绩表"}".Select(character =>
                 invalidCharacters.Contains(character) ? '_' : character).ToArray()) + ".xlsx";
             var destination = _files.SaveExcelFile(fileName);
             if (generation != _generation || _snapshot != snapshot) return;
+            token.ThrowIfCancellationRequested();
             if (destination is null) { Status = "已取消选择导出文件。"; return; }
-            Status = "正在生成并下载完整 Excel…";
-            await _api.ExportReportAsync(exam, snapshot, destination, token);
+            if (table is null)
+            {
+                Status = "正在生成并下载完整 Excel…";
+                await _api.ExportReportAsync(exam, snapshot, destination, token);
+            }
+            else
+            {
+                Status = $"正在导出{table.Title}…";
+                await _api.ExportReportSheetAsync(exam, snapshot, destination, report,
+                    new ReportSheet(table.Kind, table.SubjectId), token);
+            }
             if (generation == _generation) Status = "Excel 已完整保存。";
         }
-        catch (OperationCanceledException) { if (generation == _generation) Status = "导出已取消，目标原文件已保留。"; }
-        catch (Exception) { if (generation == _generation) { Session.Invalidate(); _snapshot = null; Status = "导出失败，目标原文件已保留；请刷新报表。"; } }
-        finally { if (generation == _generation) { _busy = false; Commands(); } }
+        catch (Exception) when (token.IsCancellationRequested)
+        { if (generation == _generation) Status = "导出已取消，目标原文件已保留。"; }
+        catch (Exception error)
+        {
+            if (generation != _generation) return;
+            Session.Invalidate();
+            _snapshot = null;
+            Status = "导出失败，目标原文件已保留。请刷新报表。";
+            ReportFailure("成绩表导出失败", Status + "\n" + FriendlyErrors.Describe(error));
+        }
+        finally
+        {
+            if (generation == _generation)
+            {
+                _export = null;
+                _busy = false;
+                Commands();
+            }
+        }
     }
     private async void Tick(object? sender, EventArgs e) => await PollAsync();
     public async Task PollAsync()

@@ -11,17 +11,7 @@
                 VerticalAlignment="Center"
                 Margin="24">
             <StackPanel>
-                <Border Style="{StaticResource LoginBand}">
-                    <StackPanel>
-                        <StackPanel Orientation="Horizontal">
-                            <Path Data="{StaticResource Icon.Logo}" Stroke="{DynamicResource Brush.OnPrimary}"
-                                  Style="{StaticResource Icon.Stroke}" Width="20" Height="20" Margin="0,0,8,0" />
-                            <TextBlock Style="{StaticResource BrandBand.Caption}"
-                                       Text="怀籀传承在线考试系统" VerticalAlignment="Center" />
-                        </StackPanel>
-                        <TextBlock Style="{StaticResource LoginBand.Title}" Text="考务端登录" />
-                    </StackPanel>
-                </Border>
+                <ContentPresenter Content="考务端登录" ContentTemplate="{StaticResource LoginBand.Template}" />
 
                 <StackPanel Margin="28,24,28,20">
                     <TextBlock Text="服务器地址（IP 或域名）" Style="{StaticResource FieldLabel}" />

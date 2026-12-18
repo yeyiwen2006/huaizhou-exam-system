@@ -57,9 +57,11 @@ public sealed class ReportTableSessionViewModel : BindableBase, IDisposable
         ? table with { Rows = Array.AsReadOnly(table.Rows.Where(row => Matches(row, query)).ToArray()) }
         : SelectedTable;
 
-    public string SearchResultText => _appliedQuery is null || DisplayedTable is null ? string.Empty
-        : DisplayedTable.Rows.Count == 0 ? "未找到匹配的学生。"
-        : $"找到 {DisplayedTable.Rows.Count} 名学生。";
+    public string SearchResultText => _appliedQuery is null || DisplayedTable is not { } table ? string.Empty
+        : table.Rows.Count == 0 ? "未找到匹配的学生。"
+        : $"找到 {table.Rows.Count} 名学生。";
+
+    public string SearchLabel => CanSearch && IsSearching ? SearchResultText : "查询学生";
 
     public IReadOnlyList<ReportTable> Tables
     {
@@ -71,6 +73,8 @@ public sealed class ReportTableSessionViewModel : BindableBase, IDisposable
     }
 
     public bool HasTables => Tables.Count > 0;
+    // 单表复用完整报表。查询仅改变 DisplayedTable，不会缩减导出行数。
+    internal ReportCalculationResult? PublishedResult { get; private set; }
 
     public ReportTable? SelectedTable
     {
@@ -148,6 +152,7 @@ public sealed class ReportTableSessionViewModel : BindableBase, IDisposable
             return false;
         }
         CompletePending();
+        PublishedResult = result;
         Tables = tables;
         SelectedTable = tables.FirstOrDefault(table => table.Kind == _preferredKind &&
             string.Equals(table.SubjectId, _preferredSubjectId, StringComparison.Ordinal)) ?? tables[0];
@@ -205,6 +210,7 @@ public sealed class ReportTableSessionViewModel : BindableBase, IDisposable
         // 任何失效、重新加载或切换考试都同时清除查询，避免把旧结果带到新数据上。
         _appliedQuery = null;
         SearchText = string.Empty;
+        PublishedResult = null;
         SelectedTable = null;
         Tables = Array.Empty<ReportTable>();
         NotifySearch();
@@ -239,6 +245,7 @@ public sealed class ReportTableSessionViewModel : BindableBase, IDisposable
         OnPropertyChanged(nameof(IsSearching));
         OnPropertyChanged(nameof(CanSearch));
         OnPropertyChanged(nameof(SearchResultText));
+        OnPropertyChanged(nameof(SearchLabel));
         SearchCommand.RaiseCanExecuteChanged();
         ClearSearchCommand.RaiseCanExecuteChanged();
     }

@@ -241,8 +241,8 @@ public sealed class ExamImportViewModel : BindableBase, IDisposable
             ChangedQuestionsHint = _preview.IsRevision
                 ? (_preview.ChangedQuestionsHint.Count == 0
                     ? "内容没有变化"
-                    : "按内容算出有变化的是：" + string.Join("、", _preview.ChangedQuestionsHint) +
-                      "；将声明：" + string.Join("、", _preview.DeclaredChangedQuestions))
+                    : "按内容算出有变化的是：" + _preview.ChangedQuestionNumbers +
+                      "；将声明：" + _preview.DeclaredQuestionNumbers)
                 : string.Empty;
             Status = _preview.IsRevision
                 ? $"检查通过：{ExamName}，{Questions.Count} 道题；这是开考后修订（试卷版本 {_preview.Expected.Versions.PaperVersion} → {_preview.TargetPaperVersion}）。请逐题打开 PDF 确认版式与答案，再确认发布。"
@@ -250,13 +250,15 @@ public sealed class ExamImportViewModel : BindableBase, IDisposable
             OnPropertyChanged(nameof(HasPreview));
             UpdateCommands();
         }
-        catch (OperationCanceledException)
+        catch (OperationCanceledException) when (_operationCancellation?.IsCancellationRequested == true)
         { if (context == _context) Status = "检查已取消，未发布。"; }
         catch (Exception error)
         {
-            if (context == _context) Status = "检查失败，未发布：" +
+            if (context != _context) return;
+            Status = "检查失败，未发布：" +
                 (error is InvalidDataException or ArgumentException or InvalidOperationException
                     ? error.Message : FriendlyErrors.Describe(error));
+            ReportFailure("试题包检查失败", Status);
         }
         finally
         {
@@ -327,10 +329,13 @@ public sealed class ExamImportViewModel : BindableBase, IDisposable
             Status = $"已取回试卷版本 {snapshot.Versions.PaperVersion} 的源材料（{read.Manifest!.Files.Count} 个文件）到 {target}；" +
                 "该目录含独立答案，请只在本机保存；改完后用它重新检查。";
         }
-        catch (OperationCanceledException) { if (context == _context) Status = "取回已取消。"; }
+        catch (OperationCanceledException) when (_operationCancellation?.IsCancellationRequested == true)
+        { if (context == _context) Status = "取回已取消。"; }
         catch (Exception error)
         {
-            if (context == _context) Status = "取回源材料失败：" + FriendlyErrors.Describe(error);
+            if (context != _context) return;
+            Status = "取回源材料失败：" + FriendlyErrors.Describe(error);
+            ReportFailure("试卷材料下载失败", Status);
         }
         finally
         {
@@ -352,7 +357,7 @@ public sealed class ExamImportViewModel : BindableBase, IDisposable
         {
             var revisionDetail = prepared.IsRevision
                 ? $"\n本次为开考后修订：试卷版本 {prepared.Expected.Versions.PaperVersion} → {prepared.TargetPaperVersion}" +
-                  $"\n声明变更题号：{string.Join("、", prepared.DeclaredChangedQuestions)}" +
+                  $"\n声明变更题号：{prepared.DeclaredQuestionNumbers}" +
                   $"\n修改备注：{prepared.Reason}"
                 : string.Empty;
             var confirmed = await ConfirmPublicationAsync($"考试：{ExamName}\n来源：{prepared.Source}\n题目：{prepared.Questions.Count} 道{revisionDetail}\n确认已逐题查看版式、答案及选项绑定并正式发布？");
@@ -381,6 +386,8 @@ public sealed class ExamImportViewModel : BindableBase, IDisposable
             }
             else Status = "发布未确认生效：" + (error is InvalidDataException or ArgumentException or InvalidOperationException
                 ? error.Message : FriendlyErrors.Describe(error));
+            if (_operationCancellation?.IsCancellationRequested != true)
+                ReportFailure("试卷发布未确认", Status);
         }
         finally
         {
@@ -395,7 +402,12 @@ public sealed class ExamImportViewModel : BindableBase, IDisposable
     private void CompleteIfMatched(PreparedExamImport prepared, ExamVersionSnapshot actual)
     {
         if (!prepared.MatchesPublication(actual))
-        { ApplyPaperVersion(null); Status = "服务器返回的试卷或规则版本与本次导入不符；请人工核对，不能认定发布成功。"; return; }
+        {
+            ApplyPaperVersion(null);
+            Status = "服务器返回的试卷或规则版本与本次导入不符；请人工核对，不能认定发布成功。";
+            ReportFailure("试卷发布结果待核对", Status);
+            return;
+        }
         ClearPreview("已发布");
         ApplyPaperVersion(actual.Versions.PaperVersion);
         Status = $"正式发布成功：考试 {ExamName}，试卷版本 {actual.Versions.PaperVersion}，规则版本 {actual.Versions.GradingVersion}。学生端更新状态需另行核对。";
@@ -406,7 +418,10 @@ public sealed class ExamImportViewModel : BindableBase, IDisposable
         if (SelectedQuestion is null || !HasPreview) return;
         try { Process.Start(new ProcessStartInfo(SelectedQuestion.PdfPath) { UseShellExecute = true }); }
         catch (Exception error) when (error is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
-        { Status = "无法打开题目 PDF，请检查本机默认 PDF 阅读器：" + FriendlyErrors.Describe(error); }
+        {
+            Status = "无法打开题目 PDF，请检查本机默认 PDF 阅读器：" + FriendlyErrors.Describe(error);
+            ReportFailure("无法打开题目 PDF", Status);
+        }
     }
 
     private void ClearPreview(string status)

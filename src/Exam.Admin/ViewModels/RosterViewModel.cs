@@ -13,7 +13,7 @@ public sealed class RosterViewModel : BindableBase, IDisposable
     private readonly RosterWorkbookService _workbooks;
     private readonly IFileDialogService _dialogs;
     private readonly AdminApiClient? _api;
-    private readonly Func<string, bool> _confirmDelete;
+    private readonly Func<string, Task<bool>> _confirmDelete;
     private string _name = string.Empty, _classText = string.Empty, _admissionNo = string.Empty;
     private string _status = "请选择一场考试，读取服务器名册。";
     private string _examId = string.Empty;
@@ -30,8 +30,10 @@ public sealed class RosterViewModel : BindableBase, IDisposable
         _workbooks = workbooks;
         _dialogs = dialogs;
         _api = api;
-        _confirmDelete = confirmDelete ?? (message => MessageBox.Show(message, "删除考生",
-            MessageBoxButton.YesNo, MessageBoxImage.Warning, MessageBoxResult.No) == MessageBoxResult.Yes);
+        _confirmDelete = confirmDelete is null
+            ? message => Exam.Desktop.Shared.Controls.ConfirmDialog.ShowAsync(
+                System.Windows.Application.Current.MainWindow, "删除考生", message, "是", "否", isDanger: true, defaultToCancel: true)
+            : message => Task.FromResult(confirmDelete(message));
         AddManualCommand = new AsyncRelayCommand(AddManualAsync, () => CanEdit);
         UpdateSelectedCommand = new AsyncRelayCommand(UpdateSelectedAsync, () => CanEdit && SelectedEntry is not null);
         DeleteSelectedCommand = new AsyncRelayCommand(DeleteSelectedAsync, () => CanEdit && SelectedEntry is not null);
@@ -118,10 +120,11 @@ public sealed class RosterViewModel : BindableBase, IDisposable
     public async Task ConfirmImportAsync()
     {
         if (!CanEdit || _pendingPreview is not { HasErrors: false, NewCount: > 0 } preview) return;
-        await ImportAsync(preview.Rows.Select(x => new RosterImportRow(x.RowNumber, x.Name, x.ClassText, x.AdmissionNo)).ToArray());
+        await ImportAsync(preview.Rows.Select(x => new RosterImportRow(x.RowNumber, x.Name, x.ClassText, x.AdmissionNo)).ToArray(),
+            fromWorkbook: true);
     }
 
-    private async Task ImportAsync(IReadOnlyList<RosterImportRow> rows)
+    private async Task ImportAsync(IReadOnlyList<RosterImportRow> rows, bool fromWorkbook = false)
     {
         var context = _context;
         var snapshot = _snapshot!;
@@ -134,21 +137,23 @@ public sealed class RosterViewModel : BindableBase, IDisposable
             if (!result.Applied)
             {
                 _pendingPreview = null;
-                var original = PreviewRows.ToArray();
-                PreviewRows.Clear();
-                foreach (var row in original)
+                var byRow = result.Issues.ToLookup(issue => issue.RowNumber, issue => issue.Message);
+                for (var i = 0; i < PreviewRows.Count; ++i)
                 {
-                    var issues = result.Issues.Where(x => x.RowNumber == row.RowNumber).Select(x => x.Message).ToArray();
-                    PreviewRows.Add(issues.Length == 0 ? row : row with { State = RosterPreviewState.Error, Message = string.Join(' ', issues) });
+                    var row = PreviewRows[i];
+                    if (byRow.Contains(row.RowNumber))
+                        PreviewRows[i] = row with { State = RosterPreviewState.Error, Message = string.Join(' ', byRow[row.RowNumber]) };
                 }
-                Status = "整批未写入：" + string.Join(' ', result.Issues.Select(x => $"第{x.RowNumber}行：{x.Message}"));
+                Status = "整批未写入。" + (result.Issues.Count > 0 ? result.Issues[0].Message : "请核对名册。");
+                if (fromWorkbook) ShowImportIssues(result.Issues.Select(x => (x.RowNumber, x.Message)));
+                else ReportFailure("无法加入名单", Status);
                 return;
             }
             Apply(result.Snapshot);
             Status = $"服务器已保存：新增 {result.Added} 人，跳过完全重复 {result.Duplicates} 人；本场名册共 {Entries.Count} 人。";
         }
         catch when (context != _context) { }
-        catch (Exception error) { HandleWriteError(error); }
+        catch (Exception error) { HandleWriteError(error, fromWorkbook ? "名单导入失败" : "无法加入名单"); }
         finally { if (context == _context) { _busy = false; NotifyCommands(); } }
     }
 
@@ -160,7 +165,7 @@ public sealed class RosterViewModel : BindableBase, IDisposable
         if (person is null || input is null) return;
         var snapshot = _snapshot;
         await MutateAsync(() => _api!.UpdateRosterEntryAsync(snapshot.ExamId, person.CandidateId, snapshot.Version, input),
-            "考生信息已保存到服务器。已经准备入场或参加考试的身份由服务器禁止更改。");
+            "考生信息已保存到服务器。已经准备入场或参加考试的身份由服务器禁止更改。", "无法修改考生信息");
     }
 
     public async Task DeleteSelectedAsync()
@@ -168,13 +173,14 @@ public sealed class RosterViewModel : BindableBase, IDisposable
         if (!CanEdit || SelectedEntry is null) return;
         var context = _context;
         var person = _snapshot!.Entries.SingleOrDefault(x => x.AdmissionNo == SelectedEntry.AdmissionNo);
-        if (person is null || !_confirmDelete($"从本场考试名册删除 {person.Name}（准考证号 {person.AdmissionNo}）？")) return;
+        if (person is null || !await _confirmDelete($"从本场考试名册删除 {person.Name}（准考证号 {person.AdmissionNo}）？")) return;
         if (context != _context || !CanEdit) return;
         var snapshot = _snapshot!;
-        await MutateAsync(() => _api!.DeleteRosterEntryAsync(snapshot.ExamId, person.CandidateId, snapshot.Version), "服务器已删除该考生的未使用名册记录。");
+        await MutateAsync(() => _api!.DeleteRosterEntryAsync(snapshot.ExamId, person.CandidateId, snapshot.Version),
+            "服务器已删除该考生的未使用名册记录。", "无法删除考生");
     }
 
-    private async Task MutateAsync(Func<Task<CandidateRosterSnapshot>> action, string success)
+    private async Task MutateAsync(Func<Task<CandidateRosterSnapshot>> action, string success, string rejectionTitle)
     {
         var context = _context;
         _busy = true;
@@ -187,19 +193,37 @@ public sealed class RosterViewModel : BindableBase, IDisposable
             Status = success;
         }
         catch when (context != _context) { }
-        catch (Exception error) { HandleWriteError(error); }
+        catch (Exception error) { HandleWriteError(error, rejectionTitle); }
         finally { if (context == _context) { _busy = false; NotifyCommands(); } }
     }
 
-    private void HandleWriteError(Exception error)
+    private void HandleWriteError(Exception error, string rejectionTitle)
     {
         if (error is AdminApiException { StatusCode: HttpStatusCode.Conflict })
         {
             _snapshot = null;
             InvalidatePreview();
-            Status = "服务器名册版本或身份已变化，未覆盖他人的修改。请重新读取并确认。 " + FriendlyErrors.Describe(error);
         }
-        else Status = "尚未确认写入结果：" + FriendlyErrors.Describe(error) + " 可在本页重试同一操作，或重新读取服务器核对。";
+        if (error is AdminApiException { MutationRejected: true } rejection)
+        {
+            Status = rejection.StatusCode == HttpStatusCode.Conflict && rejection.Code != ErrorCodes.VersionConflict
+                ? "服务器名册版本或身份已变化，未覆盖他人的修改。请重新读取并确认。 " + FriendlyErrors.Describe(error)
+                : FriendlyErrors.DescribeRosterRejection(rejection);
+            ReportFailure(rejectionTitle, Status);
+        }
+        else
+        {
+            Status = "尚未确认写入结果。" + FriendlyErrors.Describe(error) + " 请先重新读取名册，核对服务器是否已保存。";
+            ReportFailure("名册写入结果待确认", Status);
+        }
+    }
+
+    private void ShowImportIssues(IEnumerable<(int RowNumber, string Message)> issues)
+    {
+        var sample = issues.Take(4).ToList();
+        var lines = sample.Take(3).Select(x => x.RowNumber > 0 ? $"第 {x.RowNumber} 行：{x.Message}" : x.Message);
+        ReportFailure("名单导入失败", "本批名单未写入。请根据导入预览修正 Excel 后重新选择文件。\n\n" +
+            string.Join("\n", lines) + (sample.Count > 3 ? "\n其余问题请查看导入预览。" : string.Empty));
     }
 
     private RosterImportRow? InputRow()
@@ -226,17 +250,24 @@ public sealed class RosterViewModel : BindableBase, IDisposable
 
     private void ImportPreview()
     {
-        var path = _dialogs.OpenExcelFile();
-        if (path is null) return;
         try
         {
+            var path = _dialogs.OpenExcelFile();
+            if (path is null) return;
             _pendingPreview = _workbooks.ReadPreview(path, Entries);
             PreviewRows.Clear();
             foreach (var row in _pendingPreview.Rows) PreviewRows.Add(row);
             if (_pendingPreview.HasErrors)
+            {
                 Status = "预览含错误或冲突，修正后重新选择文件；整批不会部分导入。";
+                ShowImportIssues(_pendingPreview.Rows.Where(row => row.State is RosterPreviewState.Error or RosterPreviewState.Conflict)
+                    .Select(row => (row.RowNumber, row.Message)));
+            }
             else if (_pendingPreview.Rows.Count == 0)
+            {
                 Status = "名册中没有考生记录，请填写后重新选择文件。";
+                ReportFailure("名单导入失败", Status);
+            }
             else if (_pendingPreview.NewCount == 0)
                 Status = $"预览通过：完全重复 {_pendingPreview.DuplicateCount} 条，无需再次导入。";
             else if (_api is null)
@@ -244,16 +275,29 @@ public sealed class RosterViewModel : BindableBase, IDisposable
             else
                 Status = $"预览通过：新增 {_pendingPreview.NewCount} 条，完全重复 {_pendingPreview.DuplicateCount} 条；确认后由服务器再次整体校验并保存。";
         }
-        catch (Exception error) { InvalidatePreview(); Status = "读取失败：" + FriendlyErrors.Describe(error); }
+        catch (Exception error)
+        {
+            InvalidatePreview();
+            Status = "读取失败：" + FriendlyErrors.Describe(error);
+            ReportFailure("无法读取 Excel 名册", Status);
+        }
         NotifyCommands();
     }
 
     private void CreateTemplate()
     {
-        var path = _dialogs.SaveExcelFile("考生名单模板.xlsx");
-        if (path is null) return;
-        try { _workbooks.CreateTemplate(path); Status = $"模板已保存：{path}"; }
-        catch (Exception error) { Status = "模板保存失败：" + FriendlyErrors.Describe(error); }
+        try
+        {
+            var path = _dialogs.SaveExcelFile("考生名单模板.xlsx");
+            if (path is null) return;
+            _workbooks.CreateTemplate(path);
+            Status = $"模板已保存：{path}";
+        }
+        catch (Exception error)
+        {
+            Status = "模板保存失败：" + FriendlyErrors.Describe(error);
+            ReportFailure("无法保存 Excel 模板", Status);
+        }
     }
     private void InvalidatePreview()
     {

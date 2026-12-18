@@ -372,6 +372,7 @@ public sealed partial class ExamConfigurationViewModel
             var prefix = structureSaved || timeSaved ? "部分请求已完成，请重新读取核对；"
                 : uncertain ? "无法确认保存结果，请重新读取核对；" : "保存未完成；";
             Status = prefix + FriendlyErrors.Describe(error);
+            ReportFailure(isNew ? "新建考试未完成" : "考试设置保存未完成", Status);
             throw;
         }
         finally
@@ -396,7 +397,9 @@ public sealed partial class ExamConfigurationViewModel
         }
         catch (Exception error) when (error is AdminApiException or HttpRequestException or InvalidOperationException or TaskCanceledException)
         {
-            if (context == _contextVersion) Status = $"显示设置未修改：{FriendlyErrors.Describe(error)}";
+            if (context != _contextVersion) return;
+            Status = $"显示设置未修改：{FriendlyErrors.Describe(error)}";
+            ReportFailure("学生端显示设置未确认", Status);
         }
         finally
         {

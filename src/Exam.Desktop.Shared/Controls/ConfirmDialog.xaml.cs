@@ -26,12 +26,26 @@ public partial class ConfirmDialog : Window
         string confirmText = "确定",
         string? cancelText = "取消",
         bool isDanger = false,
-        bool defaultToCancel = false)
+        bool defaultToCancel = false) =>
+        Create(owner, title, body, confirmText, cancelText, isDanger, defaultToCancel).ShowDialogAsync();
+
+    /// <summary>只提示手动操作的失败。已有窗口时保留页内提示，不排队，也不等待用户关闭。</summary>
+    public static void ShowNotice(Window owner, string title, string message)
+    {
+        if (!owner.IsVisible || !owner.IsEnabled || owner.OwnedWindows.OfType<Window>().Any(w => w.IsVisible)) return;
+        var dialog = Create(owner, title, message, "确定", null, false, false);
+        dialog.ConfirmButton.IsDefault = true;
+        dialog.Show();
+    }
+
+    private static ConfirmDialog Create(Window owner, string title, object body, string confirmText,
+        string? cancelText, bool isDanger, bool defaultToCancel)
     {
         var dialog = new ConfirmDialog
         {
             Owner = owner,
             Title = title,
+            MaxHeight = SystemParameters.WorkArea.Height * .9,
         };
         dialog.TitleText.Text = title;
         dialog.BodyHost.Content = body is string s
@@ -39,7 +53,8 @@ public partial class ConfirmDialog : Window
             {
                 Text = s,
                 TextWrapping = TextWrapping.Wrap,
-                FontSize = (double)dialog.FindResource("Font.Size.Body"),
+                FontSize = (double)dialog.FindResource("Font.Size.Body.Large"),
+                LineHeight = 23,
                 Foreground = (System.Windows.Media.Brush)dialog.FindResource("Brush.Text.Primary"),
             }
             : body;
@@ -62,7 +77,7 @@ public partial class ConfirmDialog : Window
             dialog.ConfirmButton.Style = (Style)dialog.FindResource("Btn.Danger");
         }
 
-        return dialog.ShowDialogAsync();
+        return dialog;
     }
 
     private Task<bool> ShowDialogAsync()
