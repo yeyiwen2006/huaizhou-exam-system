@@ -119,10 +119,10 @@ public sealed class PostgresBusinessConfirmation(NpgsqlDataSource source, FileCo
                 if (await fence.ExecuteNonQueryAsync(token) != 1) throw new IOException("确认时权威活动节点不匹配。");
                 await transaction.CommitAsync(token);
             }
-            var readPosition = """
-                SELECT s.protection_mode,s.state_version,c.system_identifier::text,p.timeline_id,
+            var readPosition = $"""
+                SELECT s.protection_mode,s.state_version,c.system_identifier::text,{PostgresTimeline.CurrentIdSql},
                        pg_current_wal_flush_lsn()::text,pg_is_in_recovery(),current_database()
-                FROM exam.server_state s CROSS JOIN pg_control_system() c CROSS JOIN pg_control_checkpoint() p
+                FROM exam.server_state s CROSS JOIN pg_control_system() c
                 WHERE s.server_id=$1 AND s.active_node_id=$2 AND s.server_epoch=$3
                 """;
             if (observeFlush)

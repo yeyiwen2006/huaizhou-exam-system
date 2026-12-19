@@ -1,6 +1,7 @@
 using Exam.Application.Versioning;
 using Exam.Contracts.Common;
 using Exam.Contracts.Versioning;
+using Exam.Server.Realtime;
 using Npgsql;
 
 namespace Exam.Server.Runtime;
@@ -84,7 +85,8 @@ public sealed class PostgresScheduleProcessor(
 
 public sealed class PostgresScheduleWorker(
     PostgresScheduleProcessor processor,
-    ILogger<PostgresScheduleWorker> logger) : BackgroundService
+    ILogger<PostgresScheduleWorker> logger,
+    ReliableCommandDispatcher dispatcher) : BackgroundService
 {
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
@@ -93,6 +95,7 @@ public sealed class PostgresScheduleWorker(
             try
             {
                 var applied = await processor.ExecuteDueAsync(stoppingToken);
+                if (applied > 0) dispatcher.NotifyScheduleApplied();
                 await Task.Delay(applied == 100 ? TimeSpan.FromMilliseconds(10) : TimeSpan.FromMilliseconds(500), stoppingToken);
             }
             catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)

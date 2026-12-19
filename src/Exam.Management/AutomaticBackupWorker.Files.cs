@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Exam.Contracts.ServiceManagement;
+using Exam.Infrastructure.HighAvailability;
 using Exam.Infrastructure.ServiceManagement;
 using Npgsql;
 
@@ -207,11 +208,11 @@ public sealed partial class AutomaticBackupWorker
 
     private async Task<Observation> Observe(NpgsqlConnection connection, CancellationToken token)
     {
-        const string sql = """
+        const string sql = $"""
             SELECT json_build_object(
               'recovery', pg_is_in_recovery(),
               'systemId', (SELECT system_identifier::text FROM pg_control_system()),
-              'timeline', (SELECT timeline_id FROM pg_control_checkpoint()),
+              'timeline', {PostgresTimeline.CurrentIdSql},
               'segmentBytes', pg_size_bytes(current_setting('wal_segment_size')),
               'lsn', CASE WHEN pg_is_in_recovery() THEN pg_last_wal_replay_lsn()::text ELSE pg_current_wal_lsn()::text END,
               'serverId', (SELECT server_id FROM exam.server_state WHERE server_id=$1),

@@ -33,10 +33,10 @@ public sealed class PostgresConfirmedRecoveryEvidence(FileConfirmationStore prim
                 standbyTimelineConnection ?? standbyConnection, postgresBinDirectory);
             int timeline;
             await using (var connection = await recovery.OpenConnectionAsync(token))
-            await using (var command = new NpgsqlCommand("""
-                SELECT system_identifier::text,timeline_id,current_database(),pg_is_in_recovery(),current_setting('transaction_read_only'),
+            await using (var command = new NpgsqlCommand($"""
+                SELECT system_identifier::text,{PostgresTimeline.CurrentIdSql},current_database(),pg_is_in_recovery(),current_setting('transaction_read_only'),
                        pg_current_wal_flush_lsn()::text
-                  FROM pg_control_system() CROSS JOIN pg_control_checkpoint()
+                  FROM pg_control_system()
                 """, connection))
             await using (var row = await command.ExecuteReaderAsync(token))
             {

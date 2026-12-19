@@ -12,14 +12,24 @@ public sealed record ServerCertificateSource(
 {
     public override string ToString() => $"ServerCertificateSource {{ Thumbprint = {Thumbprint}, CertificatePath = {CertificatePath} }}";
 
-    public X509Certificate2 Load(bool requirePrivateKey = true)
+    public X509Certificate2 Load(bool requirePrivateKey = true) => LoadCore(requirePrivateKey, null);
+
+    // Package decryption does not need a Schannel key container. Import the exact bytes
+    // read by the unwrapper, even if deployment replaces the file during the request.
+    internal X509Certificate2 LoadPackageCertificate(byte[] pkcs12) => LoadCore(true, pkcs12);
+
+    private X509Certificate2 LoadCore(bool requirePrivateKey, byte[]? pkcs12)
     {
         var thumbprint = Thumbprint?.Replace(" ", string.Empty, StringComparison.Ordinal) ?? string.Empty;
         if (thumbprint.Length > 128 || thumbprint.Length % 2 != 0 || !thumbprint.All(char.IsAsciiHexDigit))
             throw new CryptographicException("服务器证书指纹无效。");
 
         X509Certificate2 certificate;
-        if (!string.IsNullOrWhiteSpace(CertificatePath))
+        if (pkcs12 is not null)
+        {
+            certificate = X509CertificateLoader.LoadPkcs12(pkcs12, CertificatePassword, X509KeyStorageFlags.EphemeralKeySet);
+        }
+        else if (!string.IsNullOrWhiteSpace(CertificatePath))
         {
             // Schannel needs a temporary key container on Windows. Linux can keep the key in memory.
             // Neither mode persists an imported private key beyond the certificate lifetime.

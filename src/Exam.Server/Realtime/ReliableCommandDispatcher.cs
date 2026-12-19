@@ -19,11 +19,20 @@ public sealed class ReliableCommandDispatcher(
     Exam.Application.HighAvailability.IBusinessConfirmation? confirmation = null,
     PostgresDispatchCandidates? candidates = null) : BackgroundService
 {
+    private readonly SemaphoreSlim _scheduleApplied = new(0, 1);
+
+    // The schedule worker is the sole producer. One wake-up covers all committed transitions.
+    internal void NotifyScheduleApplied()
+    {
+        if (_scheduleApplied.CurrentCount == 0) _scheduleApplied.Release();
+    }
+
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        using var timer = new PeriodicTimer(TimeSpan.FromSeconds(1));
-        while (await timer.WaitForNextTickAsync(stoppingToken))
+        while (!stoppingToken.IsCancellationRequested)
         {
+            // Keep the periodic scan for retries and commands produced by other processes.
+            await _scheduleApplied.WaitAsync(TimeSpan.FromSeconds(1), stoppingToken);
             var connected = connections.Snapshot();
             if (candidates is not null)
             {
