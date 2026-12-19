@@ -25,8 +25,12 @@ public interface IPackageKeyUnwrapper
 /// <summary>Loads only the current server's private key from its protected certificate source.</summary>
 public sealed class CertificateStorePackageKeyUnwrapper(
     string nodeId,
-    ServerCertificateSource certificateSource) : IPackageKeyUnwrapper
+    ServerCertificateSource certificateSource) : IPackageKeyUnwrapper, IDisposable
 {
+    private readonly object _gate = new();
+    private X509Certificate2? _certificate;
+    private byte[]? _pfx;
+
     public CertificateStorePackageKeyUnwrapper(string nodeId, string certificateThumbprint,
         StoreLocation storeLocation = StoreLocation.LocalMachine)
         : this(nodeId, new ServerCertificateSource(certificateThumbprint, StoreLocation: storeLocation))
@@ -35,8 +39,48 @@ public sealed class CertificateStorePackageKeyUnwrapper(
 
     public byte[] Unwrap(EncryptedPackageEnvelope envelope)
     {
-        using var certificate = certificateSource.Load();
+        using var certificate = AcquireCertificate();
         return PackageEncryptionService.UnwrapDataKey(envelope, nodeId, certificate);
+    }
+
+    private X509Certificate2 AcquireCertificate()
+    {
+        if (string.IsNullOrWhiteSpace(certificateSource.CertificatePath)) return certificateSource.Load();
+
+        // At the start of an exam hundreds of transactions need the same certificate.
+        // Read the protected file on every use so a removal, access change or replacement
+        // takes effect immediately. Reuse only the import, never an unwrapped paper key.
+        lock (_gate)
+        {
+            var bytes = File.ReadAllBytes(certificateSource.CertificatePath);
+            try
+            {
+                if (_certificate is null || !CryptographicOperations.FixedTimeEquals(bytes, _pfx))
+                {
+                    var current = certificateSource.LoadPackageCertificate(bytes);
+                    _certificate?.Dispose();
+                    _certificate = current;
+                    if (_pfx is not null) CryptographicOperations.ZeroMemory(_pfx);
+                    _pfx = bytes;
+                }
+                return new X509Certificate2(_certificate);
+            }
+            finally
+            {
+                if (!ReferenceEquals(bytes, _pfx)) CryptographicOperations.ZeroMemory(bytes);
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        lock (_gate)
+        {
+            _certificate?.Dispose();
+            _certificate = null;
+            if (_pfx is not null) CryptographicOperations.ZeroMemory(_pfx);
+            _pfx = null;
+        }
     }
 }
 

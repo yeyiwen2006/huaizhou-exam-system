@@ -74,7 +74,11 @@ internal static partial class ExamCli
             while(offset is not null)
             {
                 var path=$"/api/v1/devices?offset={offset}&limit=2000"+(room is null?"":"&roomGroupId="+Uri.EscapeDataString(room))+(query is null?"":"&query="+Uri.EscapeDataString(query));
-                var page=await Send<DeviceDirectoryPage>(HttpMethod.Get,path);rows.AddRange(page.Items);
+                var page=await Send<DeviceDirectoryPage>(HttpMethod.Get,path);
+                // Older servers can return the original padded class number. Keep admission and device IDs verbatim.
+                rows.AddRange(page.Items.Select(device => device.ClassText is { } text
+                    ? device with { ClassText = ClassNumberText.Normalize(text) }
+                    : device));
                 if(page.NextOffset is { } next&&next<=offset)throw new InvalidDataException("设备分页游标未前进。");
                 if(rows.Count>100000)throw new InvalidDataException("设备数量超出本次命令允许范围，请按试场筛选。");offset=page.NextOffset;
             }

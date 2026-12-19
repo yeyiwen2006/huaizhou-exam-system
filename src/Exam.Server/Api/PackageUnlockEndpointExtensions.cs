@@ -49,7 +49,7 @@ public static class PackageUnlockEndpointExtensions
                     exception.Code, exception.Message, status,
                     retryable: status == StatusCodes.Status503ServiceUnavailable);
             }
-            catch (Exception exception) when (exception is CryptographicException or FormatException or
+            catch (Exception exception) when (exception is CryptographicException or IOException or UnauthorizedAccessException or FormatException or
                                               JsonException or NpgsqlException or TimeoutException)
             {
                 // Do not log envelopes, private key details, or released key bytes.

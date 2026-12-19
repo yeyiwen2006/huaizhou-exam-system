@@ -39,9 +39,11 @@ public sealed class BusinessConfirmationMiddleware(RequestDelegate next)
             await next(context);
             if (context.Response.StatusCode is >= 200 and < 300)
             {
-                // The answer transaction has returned its connection. Allow later writes
-                // to join the next durability batch without sending success bytes early.
-                if (context.Request.Path.StartsWithSegments("/api/v1/submissions"))
+                // The handler has returned its database connection. Let the next group enter
+                // during confirmation, including at login and unlock. The same response budget
+                // bounds all waiting students and no success bytes are sent before the fence.
+                if (context.Request.Path.StartsWithSegments("/api/v1/submissions") ||
+                    Capacity.RequestCapacityOptions.IsStudentPeak(context.Request))
                     Capacity.RequestAdmissionMiddleware.BeginResponseTransfer(context, buffered.GetBuffer());
                 await confirmation.ConfirmAsync(context.RequestAborted);
             }

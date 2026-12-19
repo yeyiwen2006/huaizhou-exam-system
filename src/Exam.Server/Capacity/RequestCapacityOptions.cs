@@ -9,24 +9,23 @@ public sealed record RequestCapacityOptions(
     int TransportConnectionLimit = 2048,
     int StudentPeakQueueTimeoutMilliseconds = 20000)
 {
-    public int QueueTimeoutFor(HttpRequest request)
+    // Keep time for the transaction and response within the student client's 30 s timeout.
+    public int QueueTimeoutFor(HttpRequest request) =>
+        IsStudentPeak(request) ? StudentPeakQueueTimeoutMilliseconds : QueueTimeoutMilliseconds;
+
+    internal static bool IsStudentPeak(HttpRequest request)
     {
-        // Student clients allow 30 s for these requests. Keep time for the actual
-        // transaction and response even when an entire room arrives together.
         var path = request.Path.Value?.TrimEnd('/');
         if (HttpMethods.IsGet(request.Method) &&
             string.Equals(path, "/api/v1/submissions/receipts", StringComparison.OrdinalIgnoreCase))
-            return StudentPeakQueueTimeoutMilliseconds;
+            return true;
         if (!HttpMethods.IsPost(request.Method) && !HttpMethods.IsPut(request.Method))
-            return QueueTimeoutMilliseconds;
-        return path?.ToLowerInvariant() switch
-        {
+            return false;
+        return path?.ToLowerInvariant() is
             "/api/v1/student/login" or "/api/v1/participation/login" or
             "/api/v1/participation/prepare-entry" or "/api/v1/participation/confirm" or
             "/api/v1/resources/unlock" or "/api/v1/submissions/progress" or
-            "/api/v1/submissions/final" => StudentPeakQueueTimeoutMilliseconds,
-            _ => QueueTimeoutMilliseconds
-        };
+            "/api/v1/submissions/final";
     }
 
     public static RequestCapacityOptions Read(IConfiguration configuration, int poolMaximum)

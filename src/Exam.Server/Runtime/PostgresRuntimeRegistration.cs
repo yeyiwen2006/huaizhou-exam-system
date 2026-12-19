@@ -199,7 +199,7 @@ public static class PostgresRuntimeRegistration
         services.AddSingleton<PackageEncryptionService>();
         services.AddSingleton<PostgresVersionedResourceStore>();
         services.AddSingleton(new PackageUnlockIdentity(identity.ServerId, identity.NodeId, identity.ServerEpoch));
-        services.AddSingleton<IPackageKeyUnwrapper>(new CertificateStorePackageKeyUnwrapper(
+        services.AddSingleton<IPackageKeyUnwrapper>(_ => new CertificateStorePackageKeyUnwrapper(
             identity.NodeId, nodeCertificate));
         services.AddSingleton(provider => new PostgresPackageUnlockService(
             provider.GetRequiredService<NpgsqlDataSource>(), provider.GetRequiredService<PackageUnlockIdentity>(),

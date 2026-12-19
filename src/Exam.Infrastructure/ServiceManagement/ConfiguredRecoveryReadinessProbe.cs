@@ -16,8 +16,8 @@ public sealed class ConfiguredRecoveryReadinessProbe(string? connectionString, S
         try
         {
             await using var source = ManagementProbeConnection.Create(connectionString ?? "", 10);
-            return await new PostgresRecoveryReadinessProbe(source,
-                new CertificateStorePackageKeyUnwrapper(configuration.NodeId, certificateSource)).RunAsync(configuration, cancellationToken);
+            using var unwrapper = new CertificateStorePackageKeyUnwrapper(configuration.NodeId, certificateSource);
+            return await new PostgresRecoveryReadinessProbe(source, unwrapper).RunAsync(configuration, cancellationToken);
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested) { throw; }
         catch (Exception) { return [new("recovery-snapshot", false, "业务恢复核对配置或依赖不可用。", true)]; }

@@ -47,6 +47,7 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform : IHighAv
     private readonly Func<FailoverDeploymentSelection?> _readSelection;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, Lazy<NpgsqlDataSource>> _stateSources = new(StringComparer.Ordinal);
     private readonly PostgresNodeHealthProbe _healthProbe;
+    private readonly CertificateStorePackageKeyUnwrapper _localUnwrapper;
     private readonly ResourceDirectoryDigestCache _localResourceDigest;
     private readonly Action<string, Exception>? _recordProbeFailure;
     private readonly System.Collections.Concurrent.ConcurrentDictionary<string, DateTimeOffset> _probeFailureTimes = new(StringComparer.Ordinal);
@@ -93,10 +94,10 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform : IHighAv
                 throw new IOException("SCM 数据库服务的实际启动命令与受控数据目录不一致，禁止重建。");
         });
         localCertificate ??= new ServerCertificateSource(Local.CertificateThumbprint);
+        _localUnwrapper = new CertificateStorePackageKeyUnwrapper(Local.NodeId, localCertificate);
         var localKeys = new CompositeStartupReadinessProbe([
             new NodeCertificateStartupReadinessProbe(localCertificate),
-            new ConfirmationMaterialReadinessProbe(StateSource(Local),
-                new CertificateStorePackageKeyUnwrapper(Local.NodeId, localCertificate))]);
+            new ConfirmationMaterialReadinessProbe(StateSource(Local), _localUnwrapper)]);
         _stoppedMaterials = stoppedMaterials ?? new CompositeStartupReadinessProbe([localKeys,
             new PostgresWalArchiveReadinessProbe(Local.ConnectionString, options)]);
         // A single-node installation has no peer credential. Inspect its own key and resource revision.
@@ -118,9 +119,9 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform : IHighAv
                     state.ServerEpoch <= 0 || state.Version <= 0 || !Enum.IsDefined(state.ProtectionMode) ||
                     !state.Nodes.TryGetValue(state.ActiveNodeId, out var active) || active.Role != DeploymentNodeRole.Primary)
                     return null;
-                await using var command = source.CreateCommand("""
-                    SELECT pg_is_in_recovery(),s.system_identifier::text,current_database(),p.timeline_id
-                    FROM pg_control_system() s CROSS JOIN pg_control_checkpoint() p
+                await using var command = source.CreateCommand($"""
+                    SELECT pg_is_in_recovery(),s.system_identifier::text,current_database(),{PostgresTimeline.CurrentIdSql}
+                    FROM pg_control_system() s
                     """);
                 await using var row = await command.ExecuteReaderAsync(token);
                 if (!await row.ReadAsync(token)) return null;
@@ -164,6 +165,7 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform : IHighAv
     public void Dispose()
     {
         _healthProbe.Dispose();
+        _localUnwrapper.Dispose();
         _localResourceDigest.Dispose();
         foreach (var source in _stateSources.Values) if (source.IsValueCreated) source.Value.Dispose();
         _stateSources.Clear();
@@ -635,10 +637,10 @@ public sealed partial class PostgresHighAvailabilityManagementPlatform : IHighAv
             throw new IOException("接管恢复的最新确认身份或本机资源与持久意图不一致。");
 
         await using var source = ManagementProbeConnection.Create(Local.ConnectionString, 10);
-        await using (var command = source.CreateCommand("""
-            SELECT pg_is_in_recovery(),s.system_identifier::text,current_database(),p.timeline_id,
+        await using (var command = source.CreateCommand($"""
+            SELECT pg_is_in_recovery(),s.system_identifier::text,current_database(),{PostgresTimeline.CurrentIdSql},
                    pg_current_wal_flush_lsn()::text
-            FROM pg_control_system() s CROSS JOIN pg_control_checkpoint() p
+            FROM pg_control_system() s
             """))
         await using (var row = await command.ExecuteReaderAsync(token))
         {

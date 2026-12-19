@@ -24,7 +24,7 @@ SELECT json_build_object(
   'systemIdentifier', (SELECT system_identifier::text FROM pg_control_system()),
   'database', current_database(),
   'versionNumber', current_setting('server_version_num')::int,
-  'timeline', (SELECT timeline_id FROM pg_control_checkpoint()),
+  'timeline', (pg_split_walfile_name(pg_walfile_name(pg_current_wal_flush_lsn()))).timeline_id,
   'inRecovery', pg_is_in_recovery(),
   'fsync', current_setting('fsync'),
   'fullPageWrites', current_setting('full_page_writes'),

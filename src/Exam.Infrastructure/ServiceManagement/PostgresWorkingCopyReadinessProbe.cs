@@ -1,5 +1,6 @@
 using Exam.Contracts.ServiceManagement;
 using Exam.Application.ServiceManagement;
+using Exam.Infrastructure.HighAvailability;
 using Exam.Infrastructure.Postgres;
 using Exam.Infrastructure.Security;
 using Npgsql;
@@ -63,9 +64,9 @@ public sealed class PostgresWorkingCopyReadinessProbe(string originalConnectionS
             await using var ownedSource = actualSource is null ? ManagementProbeConnection.Create(recoveryConnectionString, 10) : null;
             var source = actualSource ?? ownedSource!;
             await using (var connection = await source.OpenConnectionAsync(cancellationToken))
-            await using (var command = new NpgsqlCommand("""
+            await using (var command = new NpgsqlCommand($"""
                 SELECT current_database(),encode(pg_catalog.textsend(current_setting('data_directory')), 'hex'),inet_server_port(),pg_is_in_recovery(),
-                       system_identifier::text,timeline_id FROM pg_control_system() CROSS JOIN pg_control_checkpoint()
+                       system_identifier::text,{PostgresTimeline.CurrentIdSql} FROM pg_control_system()
                 """, connection))
             await using (var reader = await command.ExecuteReaderAsync(cancellationToken))
             {
