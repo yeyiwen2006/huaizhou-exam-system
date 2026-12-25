@@ -143,7 +143,7 @@ public sealed class PostgresFailoverPlatform(
             }
         }
 
-        await using (var promoteCommand = new NpgsqlCommand("SELECT pg_promote(true, 60);", connection))
+        await using (var promoteCommand = new NpgsqlCommand("SELECT pg_promote(true, 60);", connection) { CommandTimeout = 65 })
         {
             if ((bool)(await promoteCommand.ExecuteScalarAsync(cancellationToken) ?? false) is false)
             {

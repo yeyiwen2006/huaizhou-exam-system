@@ -7,6 +7,7 @@ using Exam.Contracts.Versioning;
 using Exam.Contracts.Common;
 using Exam.Contracts.Exams;
 using Exam.Domain.Importing;
+using Exam.Domain.Reporting;
 using Exam.Domain.Scoring;
 using Exam.Infrastructure.Compilation;
 using Exam.Domain.Exams;
@@ -28,6 +29,7 @@ public sealed partial class PreparedExamImport : IDisposable
         string reason, IReadOnlyList<string> declaredChangedQuestions, IReadOnlyList<string> changedQuestionsHint)
     {
         Workspace = workspace; Manifest = manifest; ManifestJson = manifestJson; AnswerJson = answerJson;
+        ExamName = manifest.ExamName;
         Expected = expected; Compiled = compiled; Questions = questions; Source = source;
         Reason = reason;
         DeclaredChangedQuestions = declaredChangedQuestions;
@@ -145,8 +147,11 @@ public class ImportPipeline(IExamPublicationClient api, bool useQuestionNumbersO
             var answerPath = Path.Combine(workspace.PackageRoot, "server-only", "answer-key.json");
             var manifestJson = await ExamImportWorkspace.ReadUtf8Async(manifestPath, ct);
             var answerJson = await ExamImportWorkspace.ReadUtf8Async(answerPath, ct);
+            (ExamManifest Manifest, IReadOnlyDictionary<string, string> Digests)? previous = revision
+                ? await ReadPreviousPaperAsync(examId, expected.Versions.PaperVersion, generation, ct)
+                : null;
             (manifestJson, answerJson) = await Task.Run(() => BindPackageToSelectedExam(
-                manifestJson, answerJson, examId, selectedExam.Summary.Name), ct);
+                manifestJson, answerJson, examId, selectedExam.Summary.Name, previous?.Manifest), ct);
             if (!revision) manifestJson = ImportCatalogBinding.Bind(manifestJson, answerJson, selectedExam.Settings);
             else if (!ImportedGradingRules.Create(manifestJson, answerJson).Matches(expected.Paper!.Structure))
                 throw new InvalidDataException("修订材料必须保持已发布试卷的题目与选项结构。");
@@ -233,18 +238,22 @@ public class ImportPipeline(IExamPublicationClient api, bool useQuestionNumbersO
             var groups = manifest.Groups.ToDictionary(x => x.GroupId, x => x, StringComparer.Ordinal);
             var answers = JsonSerializer.Deserialize<AnswerKeyFile>(answerJson, ImportJson.Create())!
                 .Answers.ToDictionary(x => x.QuestionId, StringComparer.Ordinal);
-            var regionPages = regions.Artifact!.Questions.ToDictionary(x => x.QuestionId,
-                x => string.Join("、", x.Options.Select(o => o.OptionId + ":" + (o.PageIndex + 1) + "页")),
-                StringComparer.Ordinal);
-            var preview = manifest.Questions.OrderBy(q => q.QuestionNo).Select(q => new ImportPreviewQuestion(q.QuestionId, q.QuestionNo,
-                subjects[q.SubjectId], groups[q.GroupId].Name, QuestionTypeText(groups[q.GroupId].Type),
-                QuestionFullScore(groups[q.GroupId], answers[q.QuestionId].CorrectOptionIds!.Count),
-                string.Join("、", q.Options!), compiled[q.QuestionId].OutputPdfPath!,
-                string.Join("、", answers[q.QuestionId].CorrectOptionIds!),
-                compiled[q.QuestionId].Report.PageCount, regionPages[q.QuestionId])).ToArray();
+            var optionRegions = regions.Artifact!.Questions.ToDictionary(x => x.QuestionId, x => x.Options, StringComparer.Ordinal);
+            var preview = manifest.Questions.OrderBy(q => q.QuestionNo).Select(q =>
+            {
+                var captions = (q.DisplayMetadata?.OptionCaptions ?? q.Options!).Select(ReportAnswerText.Format).ToArray();
+                var pages = optionRegions[q.QuestionId].Select((region, i) => $"{captions[i]}:{region.PageIndex + 1}页");
+                return new ImportPreviewQuestion(q.QuestionId, q.QuestionNo,
+                    subjects[q.SubjectId], groups[q.GroupId].Name, QuestionTypeText(groups[q.GroupId].Type),
+                    QuestionFullScore(groups[q.GroupId], answers[q.QuestionId].CorrectOptionIds!.Count),
+                    string.Join("、", captions), compiled[q.QuestionId].OutputPdfPath!,
+                    CorrectOptionsText(q, answers[q.QuestionId]),
+                    compiled[q.QuestionId].Report.PageCount, string.Join("、", pages));
+            }).ToArray();
             EnsureConnection(generation, api.ServerId);
-            var hint = revision
-                ? await ChangedQuestionsHintAsync(examId, expected.Versions.PaperVersion, manifest, workspace, generation, ct)
+            var hint = previous is { } published
+                ? QuestionContentDigest.Changed(published.Digests, QuestionContentDigest.Compute(manifest,
+                    DirectoryMaterialFileSource.Create(workspace.PackageRoot)))
                 : [];
             if (revision && hint.Count == 0)
                 throw new InvalidDataException("本次材料与上一已发布版本没有内容差异：只改答案或计分规则请使用规则修订入口。");
@@ -258,7 +267,7 @@ public class ImportPipeline(IExamPublicationClient api, bool useQuestionNumbersO
             var prepared = new PreparedExamImport(workspace, manifest, manifestJson, answerJson, expected, compiled,
                 preview, source, publishReason, declared, hint)
             { ConnectionGeneration = generation, LogicalServerId = api.ServerId,
-              ExpectedSettingsVersion = selectedExam.Summary.SettingsVersion };
+              ExpectedSettingsVersion = selectedExam.Summary.SettingsVersion, ExamName = selectedExam.Summary.Name };
             progress?.Report($"已完成编译 {compiled.Count}/{manifest.Questions.Count} 题，正在整理预览和源材料…");
             await prepared.SealAsync(ct);
             return prepared;
@@ -270,12 +279,10 @@ public class ImportPipeline(IExamPublicationClient api, bool useQuestionNumbersO
     public const string FirstImportReason = "首次导入并发布整套试卷";
 
     /// <summary>
-    /// 修订预览提示：取回上一已发布版本的源材料归档（内含那一版的清单），
-    /// 用**同一算法**算出两版的逐题摘要并比对。只作提示——服务器会用同一算法核对声明，
-    /// 且还会核对结构字段与显示元数据。
+    /// 同一次取回的已发布归档同时用于核对更名前的清单和提示变更题号。
     /// </summary>
-    private async Task<IReadOnlyList<string>> ChangedQuestionsHintAsync(string examId, long previousPaperVersion,
-        ExamManifest manifest, ExamImportWorkspace workspace, long generation, CancellationToken ct)
+    private async Task<(ExamManifest Manifest, IReadOnlyDictionary<string, string> Digests)> ReadPreviousPaperAsync(
+        string examId, long previousPaperVersion, long generation, CancellationToken ct)
     {
         var previous = await api.DownloadPaperMaterialsAsync(examId, previousPaperVersion, ct);
         EnsureConnection(generation, api.ServerId);
@@ -288,10 +295,7 @@ public class ImportPipeline(IExamPublicationClient api, bool useQuestionNumbersO
         var previousManifest = System.Text.Json.JsonSerializer.Deserialize<ExamManifest>(
             System.Text.Encoding.UTF8.GetString(archived.Materials.Read(manifestPath)), ImportJson.Create())
             ?? throw new InvalidDataException("上一版本归档里的清单无效。");
-        var previousDigests = QuestionContentDigest.Compute(previousManifest, archived.Materials);
-        var currentDigests = QuestionContentDigest.Compute(manifest,
-            DirectoryMaterialFileSource.Create(workspace.PackageRoot));
-        return QuestionContentDigest.Changed(previousDigests, currentDigests);
+        return (previousManifest, QuestionContentDigest.Compute(previousManifest, archived.Materials));
     }
 
     /// <summary>规范化操作者声明的变更题号；声明了清单之外的题号就早失败，不做猜测。</summary>
@@ -344,12 +348,20 @@ public class ImportPipeline(IExamPublicationClient api, bool useQuestionNumbersO
     }
 
     public static (string Manifest, string Answers) BindPackageToSelectedExam(string manifestJson,
-        string answerJson, string selectedExamId, string selectedExamName)
+        string answerJson, string selectedExamId, string selectedExamName) =>
+        BindPackageToSelectedExam(manifestJson, answerJson, selectedExamId, selectedExamName, null);
+
+    private static (string Manifest, string Answers) BindPackageToSelectedExam(string manifestJson,
+        string answerJson, string selectedExamId, string selectedExamName, ExamManifest? previous)
     {
         // Validate the untouched source first: mismatched source answers cannot be made valid by rebinding.
         ImportedGradingRules.Create(manifestJson, answerJson);
         var manifest = JsonSerializer.Deserialize<ExamManifest>(manifestJson, ImportJson.Create())!;
-        if (ExamSettingsRules.NameKey(manifest.ExamName) != ExamSettingsRules.NameKey(selectedExamName))
+        // 更名不会改写已发布归档。使用旧名时，所选材料和上一版清单必须都已绑定到本场考试。
+        var name = ExamSettingsRules.NameKey(manifest.ExamName);
+        var matchesPublished = previous is not null && previous.ExamId == selectedExamId &&
+            manifest.ExamId == selectedExamId && name == ExamSettingsRules.NameKey(previous.ExamName);
+        if (name != ExamSettingsRules.NameKey(selectedExamName) && !matchesPublished)
             throw new InvalidDataException("试题包考试名称与所选考试不一致，拒绝导入。");
         var sourceManifest = JsonNode.Parse(manifestJson)?.AsObject()
             ?? throw new InvalidDataException("试题清单无效。");
@@ -362,6 +374,16 @@ public class ImportPipeline(IExamPublicationClient api, bool useQuestionNumbersO
         if (ImportedGradingRules.Create(reboundManifest, reboundAnswers).ExamId != selectedExamId)
             throw new InvalidDataException("试题包无法绑定到所选考试。");
         return (reboundManifest, reboundAnswers);
+    }
+
+    internal static string CorrectOptionsText(ManifestQuestion question, AnswerKeyEntry answer)
+    {
+        var captions = question.DisplayMetadata?.OptionCaptions ?? question.Options!;
+        var selected = question.Options!.Select((id, index) => (id, index))
+            .Where(option => answer.CorrectOptionIds!.Contains(option.id, StringComparer.Ordinal))
+            .Select(option => ReportAnswerText.Format(captions[option.index])).ToArray();
+        return selected.All(text => text.Length == 1 && char.IsAsciiLetterUpper(text[0]))
+            ? string.Concat(selected) : string.Join("、", selected);
     }
 
     public static string QuestionFullScore(ManifestGroup group, int correctCount)

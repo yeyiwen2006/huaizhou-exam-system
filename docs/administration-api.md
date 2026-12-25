@@ -19,7 +19,7 @@
 | PUT `/exams/{examId}/roster/{candidateId}` | `UpdateCandidateRosterRequest` | `CandidateRosterSnapshot` |
 | DELETE `/exams/{examId}/roster/{candidateId}` | JSON `DeleteCandidateRosterRequest` | `CandidateRosterSnapshot` |
 
-名册按考试隔离。手工录入与 Excel 确认导入均调用同一个批量入口，手工录入是一条记录的批次。每批最多 10000 行。班级和准考证号按数字文本验证、保存，前导零不丢失。完全重复记录跳过；同一准考证号的姓名或班级冲突、任一格式错误时，`Applied=false`、`Added=0`，整批不写入。HTTP 成功并不等于导入成功，界面必须检查 `Applied` 和逐行 `Issues`。
+名册按考试隔离。手工录入与 Excel 确认导入调用同一个批量入口，手工录入是一条记录的批次。每批最多 10000 行。班级限 1 至 32 位数字，去掉前导零后比较和显示，全部为零时写作 0。准考证号限 1 至 64 位数字，保留前导零。完全重复的记录跳过。同一准考证号的姓名或班级冲突、任一格式错误时，`Applied=false`、`Added=0`，整批不写入。界面收到 HTTP 成功响应后还要检查 `Applied` 和逐行 `Issues`。
 
 修改、删除要带名册版本。已有准备入场或实际参试记录的身份不能删除、更换，避免破坏答卷与历史关联。尚未使用的身份更正会生成新的内部身份标识，使旧登录会话不能沿用原身份进入考试。名册维护本身不增加实际参试人数。
 

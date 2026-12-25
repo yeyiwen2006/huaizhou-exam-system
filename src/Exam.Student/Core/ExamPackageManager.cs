@@ -107,8 +107,10 @@ public sealed partial class ExamPackageManager : IDisposable
     public DateTimeOffset? OverriddenScheduledEnd => _state.OverriddenScheduledEnd;
     /// <summary>设备裁决：准备记录处于待裁决状态（同账号另一设备登录触发），等待考务决定。</summary>
     public bool DeviceDecisionPending =>
-        !_state.Revoked && !_state.Ended && CurrentPhase == Phase.Idle &&
-        _state.Preparation is { Status: EntryPreparationStatus.DeviceDecisionPending };
+        !ExamEnded && CurrentPhase == Phase.Idle &&
+        _state.Preparation is { Status: EntryPreparationStatus.DeviceDecisionPending } pending &&
+        (pending.PendingDeviceId is null || pending.PendingDeviceId == _device.DeviceId) &&
+        pending.AuthorizedDeviceId != _device.DeviceId;
     public byte[]? UnlockedPayload { get { lock (_plaintextGate) return _unlockedPayload; } }
     public AuthorizedAnswerRecovery? AnswerRecovery { get { lock (_plaintextGate) return _answerRecovery; } }
     internal bool HasPendingSavedAnswerRecovery => _state.PendingAnswerRecovery?.Progress is not null;
@@ -124,10 +126,12 @@ public sealed partial class ExamPackageManager : IDisposable
     public bool ExamStarted => _state.Started;
     public bool ExamEnded => _state.Ended || _terminalInMemory;
     public bool HasPendingConfirmation => _state.PendingConfirm is not null;
-    // Only an authenticated terminal state allows an answering participation to leave.
-    // Passing a cached schedule deadline is not an End acknowledgement.
-    public bool CanLeaveWaitingPage => ExamEnded || Participation is null ||
+    // 换机后本地可能还保留原参试记录。退出本机页面不能撤掉另一台设备的参试登记。
+    public bool CanLeaveWaitingPage => ExamEnded || CurrentPhase == Phase.Revoked || DeviceDecisionPending || Participation is null ||
         Participation.BusinessState is ParticipationBusinessState.Waiting or ParticipationBusinessState.NotParticipating;
+    public bool RequiresWithdrawal => !ExamEnded && !DeviceDecisionPending &&
+        CurrentPhase is not (Phase.Revoked or Phase.Withdrawn) &&
+        (Participation?.BusinessState == ParticipationBusinessState.Waiting || HasPendingConfirmation);
     public Task<bool> MarkLocalAnswersInitializedAsync(CancellationToken ct = default) => LockedAsync(() =>
     {
         if (_state.AnswersInitialized != true) Save(_state with { AnswersInitialized = true });
@@ -143,10 +147,14 @@ public sealed partial class ExamPackageManager : IDisposable
         !_state.Revoked && _state.PendingWithdraw is null;
 
     public Task<bool> PrepareAndDownloadAsync(IProgress<PackageDownloadProgress>? progress = null,
-        CancellationToken ct = default) => PrepareAndDownloadCoreAsync(progress, ControlGeneration, ct);
+        CancellationToken ct = default)
+    {
+        var generation = ControlGeneration;
+        return LockedAsync(() => PrepareAndDownloadCoreAsync(progress, generation, ct), ct);
+    }
 
-    private Task<bool> PrepareAndDownloadCoreAsync(IProgress<PackageDownloadProgress>? progress,
-        long generation, CancellationToken ct) => LockedAsync(async () =>
+    private async Task<bool> PrepareAndDownloadCoreAsync(IProgress<PackageDownloadProgress>? progress,
+        long generation, CancellationToken ct, long? startPaperVersion = null)
     {
         // 等待页的兜底请求可能排在开考指令之后。按取得锁时的状态决定，避免清掉刚解锁的题包。
         if (generation != ControlGeneration) return false;
@@ -158,7 +166,10 @@ public sealed partial class ExamPackageManager : IDisposable
             return false;
         }
         if (ExamEnded && Participation is null) { LastError = "当前考试已经结束。"; return false; }
-        _authorizedThisRun = false;
+        // 同一次已确认的候考只刷新资料。下载期间仍须立即响应结束、推迟开考及撤权。
+        var refreshing = _authorizedThisRun && CurrentPhase == Phase.ConfirmedWaiting &&
+            !ExamEnded && _state.PendingWithdraw is null ? Participation : null;
+        if (refreshing is null) _authorizedThisRun = false;
         _freshPreparation = false;
         ClearPlaintext();
         if (_state.PendingWithdraw is not null)
@@ -189,6 +200,14 @@ public sealed partial class ExamPackageManager : IDisposable
         }
         if (preparation.ExamId != ExamId || string.IsNullOrWhiteSpace(preparation.PreparationId))
             throw new InvalidDataException("服务器返回的准备记录与当前考试不一致。");
+        if (refreshing is not null && (preparation.Status != EntryPreparationStatus.Resume ||
+            preparation.ParticipationId != refreshing.ParticipationId || preparation.EntryVersion != refreshing.EntryVersion ||
+            preparation.AuthorizedDeviceId != refreshing.AuthorizedDeviceId ||
+            preparation.AuthorizationVersion != refreshing.AuthorizationVersion))
+        {
+            refreshing = null;
+            _authorizedThisRun = false;
+        }
         Save(_state with { PendingPrepare = null, Preparation = preparation, PreparationSessionId = request.SessionId });
         if (preparation.Status == EntryPreparationStatus.DeviceDecisionPending)
         {
@@ -205,7 +224,7 @@ public sealed partial class ExamPackageManager : IDisposable
         if (generation != ControlGeneration) return false;
         _freshPreparation = true;
         Save(_state with { Revoked = false });
-        CurrentPhase = Phase.Downloading;
+        if (refreshing is null) CurrentPhase = Phase.Downloading;
         if (!IsPackageComplete() && !await DownloadPackageAsync(descriptor, preparation.PreparationId,
                 request.SessionId, progress, ct)) return false;
         if (!HasInstructions)
@@ -222,10 +241,18 @@ public sealed partial class ExamPackageManager : IDisposable
             Save(_state with { Instructions = document });
         }
         if (generation != ControlGeneration) return false;
+        if (refreshing is not null)
+        {
+            // 版本一致时直接用开考指令解锁。若投递期间又改过题，向服务器取当前状态和新版解锁引用。
+            if (startPaperVersion is long requested && requested >= descriptor.PaperVersion) return true;
+            var confirm = new ConfirmParticipationRequest(RequestIds.New(), request.SessionId, ExamId,
+                preparation.PreparationId, descriptor.PaperVersion, descriptor.InstructionsVersion);
+            return (await ConfirmCoreAsync(confirm, unlock: true, ct))?.IsSuccess == true;
+        }
         CurrentPhase = ExamEnded ? Phase.Ended : Phase.Downloaded;
         LastError = null;
         return true;
-    }, ct);
+    }
 
     public Task<ApiEnvelope<ParticipationResult>?> ConfirmParticipationAsync(CancellationToken ct = default) =>
         LockedAsync(async () =>
@@ -373,6 +400,16 @@ public sealed partial class ExamPackageManager : IDisposable
                 {
                     await WithdrawCoreAsync(ct);
                     if (_state.PendingWithdraw is not null || CurrentPhase == Phase.Withdrawn) return false;
+                }
+                // 推迟开考后答题页不再有候考页的下载逻辑；新版密文齐备后再处理这条开考指令。
+                if (CurrentPhase == Phase.ConfirmedWaiting && !ExamEnded &&
+                    delivery.ResourceVersion is long target && target > 0 && !string.IsNullOrWhiteSpace(delivery.ProtectedUnlockReference) &&
+                    (target != Descriptor?.PaperVersion || _state.NewestPaperVersion > target || !HasPackage || !HasInstructions))
+                {
+                    if (!await PrepareAndDownloadCoreAsync(null, ControlGeneration, ct, target) ||
+                        !MatchesCurrentAuthorization(delivery)) return false;
+                    if (CurrentPhase == Phase.Unlocked && Descriptor?.PaperVersion > target)
+                        return await RecordAndAcknowledgeAsync(delivery, CommandProcessingResult.RejectedAsStale, ct);
                 }
                 if (Descriptor is null || (delivery.ResourceVersion is { } version && version != Descriptor.PaperVersion) ||
                     _state.NewestPaperVersion > Descriptor.PaperVersion ||

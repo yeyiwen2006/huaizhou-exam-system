@@ -85,7 +85,10 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         _selectedRow = row;
         if (previous?.ParticipationId != row?.ParticipationId || previous?.EntryVersion != row?.EntryVersion ||
             previous?.AuthorizationVersion != row?.AuthorizationVersion)
+        {
             SelectedAnswersText = string.Empty;
+            DecisionReason = string.Empty;
+        }
         LoadAnswersCommand.RaiseCanExecuteChanged();
         OnPropertyChanged(nameof(SelectedRow));
         OnPropertyChanged(nameof(SelectedTableRow));
@@ -104,6 +107,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
             EventId = string.Empty;
             SetProperty(ref _selectedCommand, null, nameof(SelectedCommand));
             SetProperty(ref _selectedConflictDevice, null, nameof(SelectedConflictDevice));
+            DecideDeviceCommand.RaiseCanExecuteChanged();
             return;
         }
         foreach (var command in row.AvailableCommands)
@@ -125,8 +129,11 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
                 foreach (var item in SelectedCommands) item.IsSelected = false;
                 foreach (var item in SelectedConflictDevices) item.IsSelected = false;
             }
+            DecideDeviceCommand.RaiseCanExecuteChanged();
             return;
         }
+        SetProperty(ref _selectedConflictDevice, null, nameof(SelectedConflictDevice));
+        DecideDeviceCommand.RaiseCanExecuteChanged();
         _resendInputVersion++;
         ParticipationId = row.ParticipationId;
         SelectedDeviceId = row.AuthorizedDeviceId;
@@ -239,7 +246,8 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         ExportAttendanceCommand = new AsyncRelayCommand(ExportAttendanceAsync,
             () => ConnectionReady && !string.IsNullOrWhiteSpace(ExamId), SetError);
         LoadAnswersCommand = new AsyncRelayCommand(LoadSelectedAnswersAsync, () => SelectedRow is not null);
-        DecideDeviceCommand = new AsyncRelayCommand(DecideDeviceAsync, onError: e => CommandFailed("保留设备未确认", e));
+        DecideDeviceCommand = new AsyncRelayCommand(DecideDeviceAsync,
+            () => !_disposed && ConnectionReady && HasDecisionSelection, e => CommandFailed("保留设备未确认", e));
         ResendStartCommand = new AsyncRelayCommand(ResendStartAsync, () => CanResendBatch(CommandEventType.Start),
             e => CommandFailed("开始指令重发未确认", e));
         RequestReuploadCommand = new AsyncRelayCommand(RequestReuploadAsync, () => CanResendBatch(CommandEventType.End),
@@ -265,10 +273,13 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
             !string.IsNullOrWhiteSpace(ClassFilter) || !string.IsNullOrWhiteSpace(AdmissionNoFilter);
         if (_hasFilters) UpdateRows(_filteredRows, Rows.Where(MatchesFilter).ToArray());
         else if (wasFiltered) _filteredRows.Clear();
-        if (_selectedRow is { } row && !MatchesFilter(row) && !UncollectedRows.Contains(row)) SelectedRow = null;
+        if (_selectedRow is { } row && !IsVisible(row)) SelectedRow = null;
         if (wasFiltered != _hasFilters) OnPropertyChanged(nameof(FilteredRows));
         OnPropertyChanged(nameof(SelectedTableRow));
     }
+
+    // 待开考名单是未回收名单的子集，筛选只影响上方的参试表。
+    private bool IsVisible(MonitoringRow row) => MatchesFilter(row) || UncollectedRows.Contains(row);
 
     public IReadOnlyList<string> RoomGroupOptions =>
         Rows.Select(row => row.RoomGroup).Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal).ToArray();
@@ -301,6 +312,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
             if (!SetProperty(ref _connectionReady, value)) return;
             if (!value) _batchResend?.Cancel();
             NotifyResendCommands();
+            DecideDeviceCommand.RaiseCanExecuteChanged();
             UpdatePolling();
             ExportAttendanceCommand.RaiseCanExecuteChanged();
         }
@@ -358,10 +370,11 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         get => _onlyUncollected;
         set { if (SetProperty(ref _onlyUncollected, value)) RefreshFilteredRows(); }
     }
-    public string ParticipationId { get => _participationId; set { if (SetProperty(ref _participationId, value)) _decisionInputVersion++; } }
-    public string SelectedDeviceId { get => _selectedDeviceId; set { if (SetProperty(ref _selectedDeviceId, value)) _decisionInputVersion++; } }
-    public string ExpectedVersionText { get => _expectedVersionText; set { if (SetProperty(ref _expectedVersionText, value)) _decisionInputVersion++; } }
-    public string DecisionReason { get => _decisionReason; set { if (SetProperty(ref _decisionReason, value)) _decisionInputVersion++; } }
+    // 裁决成功后的快照会移除冲突，不能把这次清理当成考务人员又改选了设备。
+    public string ParticipationId { get => _participationId; set { if (SetProperty(ref _participationId, value) && !_applyingSnapshot) _decisionInputVersion++; } }
+    public string SelectedDeviceId { get => _selectedDeviceId; set { if (SetProperty(ref _selectedDeviceId, value) && !_applyingSnapshot) _decisionInputVersion++; } }
+    public string ExpectedVersionText { get => _expectedVersionText; set { if (SetProperty(ref _expectedVersionText, value) && !_applyingSnapshot) _decisionInputVersion++; } }
+    public string DecisionReason { get => _decisionReason; set { if (SetProperty(ref _decisionReason, value) && !_applyingSnapshot) _decisionInputVersion++; } }
     public string EventId { get => _eventId; set { if (SetProperty(ref _eventId, value)) _resendInputVersion++; } }
     public string ResendParticipationId { get => _resendParticipationId; set { if (SetProperty(ref _resendParticipationId, value)) _resendInputVersion++; } }
     public string ResendDeviceId { get => _resendDeviceId; set { if (SetProperty(ref _resendDeviceId, value)) _resendInputVersion++; } }
@@ -432,13 +445,16 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         get => _selectedConflictDevice;
         set
         {
+            if (_applyingSnapshot || (value is not null && !SelectedConflictDevices.Contains(value))) return;
             if (!SetProperty(ref _selectedConflictDevice, value)) return;
             if (value is not null)
             {
                 SelectedDeviceId = value.DeviceId;
                 ExpectedVersionText = _selectedRow?.Version.ToString(System.Globalization.CultureInfo.InvariantCulture) ?? string.Empty;
             }
+            else SelectedDeviceId = string.Empty;
             foreach (var device in SelectedConflictDevices) device.IsSelected = ReferenceEquals(device, value);
+            DecideDeviceCommand.RaiseCanExecuteChanged();
         }
     }
 
@@ -471,7 +487,6 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         var operation = ++_collectionRequestVersion;
         var cursor = _collectionCursors.GetValueOrDefault(examId);
         var added = 0;
-        var notifications = new List<CollectionCompletedNotification>();
         // 保留上次结果，避免每秒轮询时在“查询中”和结果之间反复切换。
         try
         {
@@ -497,6 +512,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
                         seenVersion != item.RosterVersion) ||
                     events.Any(reminded.Conflicts))
                     throw new InvalidOperationException("收齐事件的考试、标识或名单版本无效，未应用该页结果。");
+                var notifications = new List<CollectionCompletedNotification>();
                 foreach (var item in events.Distinct().OrderBy(item => item.RosterVersion))
                 {
                     if (item.RosterVersion <= cursor) continue;
@@ -513,22 +529,20 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
                     cursor = item.RosterVersion;
                     _collectionCursors[examId] = cursor;
                 }
-                if (events.Count < 100) break;
+                // 该页已经推进游标并登记了提醒，必须在等待下一页前发出，避免被另一次刷新跳过。
+                if (events.Count < 100 || page == 9)
+                    CollectionStatus = $"新增 {added} 条收齐记录（页面保留最近 500 条）。";
+                foreach (var item in notifications) CollectionCompleted?.Invoke(item);
+                if (events.Count < 100 || context != _contextVersion || operation != _collectionRequestVersion) break;
                 if (cursor == previousCursor)
                 {
                     throw new InvalidOperationException("收齐事件分页未推进；请核对服务器返回的名单版本。");
                 }
             }
-            CollectionStatus = $"新增 {added} 条收齐记录（页面保留最近 500 条）。";
         }
         catch when (context != _contextVersion || operation != _collectionRequestVersion)
         {
             // A -> B -> A switches are different contexts, even when the text is the same.
-        }
-        finally
-        {
-            if (context == _contextVersion && operation == _collectionRequestVersion)
-                foreach (var item in notifications) CollectionCompleted?.Invoke(item);
         }
     }
 
@@ -626,7 +640,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         if (examId.Length == 0) return;
         var context = _contextVersion;
         var snapshot = await _api.GetMonitoringSnapshotAsync(examId, cancellationToken);
-        if (context != _contextVersion || !IsPageActive) return;
+        if (context != _contextVersion || !IsPageActive || cancellationToken.IsCancellationRequested) return;
         Apply(snapshot);
         RefreshNote = string.Empty;
         AdoptPlaceholderStatus();
@@ -761,7 +775,9 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         }
     }
 
-    public async Task LoadAsync()
+    public Task LoadAsync() => LoadSnapshotAsync(keepRowsOnError: false);
+
+    private async Task LoadSnapshotAsync(bool keepRowsOnError)
     {
         if (string.IsNullOrWhiteSpace(ExamId))
         {
@@ -772,28 +788,28 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         var examId = ExamId.Trim();
         var context = _contextVersion;
         var operation = ++_loadVersion;
+        var previousSnapshotTime = _asOf;
         Status = "正在读取考试监测状态…";
         MonitoringSnapshot snapshot;
         try
         {
             snapshot = await _api.GetMonitoringSnapshotAsync(examId);
         }
+        catch when (context != _contextVersion || operation != _loadVersion)
+        {
+            return;
+        }
         catch (AdminApiException exception) when (exception.Code == "INVALID_RESPONSE")
         {
             // 快照被边界校验拒绝：保留上一次可信结果，不显示半份状态。
             // 说明写进新鲜度提示，这样命令的错误处理不会把它覆盖掉。
-            if (context == _contextVersion && operation == _loadVersion)
-                RefreshNote = $"监测状态读取失败：{FriendlyErrors.Describe(exception)}已保留上一次结果，可稍后重试。";
+            RefreshNote = $"监测状态读取失败：{FriendlyErrors.Describe(exception)}已保留上一次结果，可稍后重试。";
             throw;
         }
         catch
         {
-            if (context == _contextVersion && operation == _loadVersion)
-            {
-                ClearLoadedRows();
-                throw;
-            }
-            return;
+            if (!keepRowsOnError && _asOf == previousSnapshotTime) ClearLoadedRows();
+            throw;
         }
         if (context != _contextVersion || operation != _loadVersion)
         {
@@ -865,7 +881,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         _lifecycle = snapshot.Lifecycle;
         if (missingChanged || pendingChanged || stageChanged) NotifyResendCommands();
         // 自动刷新会重建行对象：安静地选回同一名考生，不覆盖操作者正在填写的裁决与重发输入。
-        SelectRow(selectedId is not null && byId.TryGetValue(selectedId, out var restored) ? restored : null,
+        SelectRow(selectedId is not null && byId.TryGetValue(selectedId, out var restored) && IsVisible(restored) ? restored : null,
             fillOperatorInputs: false);
         if (changed)
         {
@@ -896,9 +912,15 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         return changed;
     }
 
+    private bool HasDecisionSelection =>
+        SelectedRow is { } row && row.ParticipationId == ParticipationId &&
+        SelectedConflictDevice is { } device && SelectedConflictDevices.Contains(device) &&
+        device.DeviceId == SelectedDeviceId && long.TryParse(ExpectedVersionText, out var version) && version == row.Version;
+
     public async Task DecideDeviceAsync()
     {
-        if (string.IsNullOrWhiteSpace(ParticipationId) || string.IsNullOrWhiteSpace(SelectedDeviceId) ||
+        if ((SelectedRow is not null && !HasDecisionSelection) ||
+            string.IsNullOrWhiteSpace(ParticipationId) || string.IsNullOrWhiteSpace(SelectedDeviceId) ||
             !long.TryParse(ExpectedVersionText, out var expectedVersion) || expectedVersion < 0)
         {
             Status = "请先在上表选中考生，再在冲突对照中选择要保留的设备。";
@@ -907,6 +929,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
 
         var participationId = ParticipationId.Trim();
         var selectedDeviceId = SelectedDeviceId.Trim();
+        var retainedNumber = SelectedConflictDevice?.ClientNumber;
         var reason = DecisionReason?.Trim() ?? string.Empty;
         var operatorId = _api.OperatorId;
         var context = _contextVersion;
@@ -930,21 +953,28 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
             !StringComparer.Ordinal.Equals(result.OperatorId, operatorId) ||
             !StringComparer.Ordinal.Equals(result.Reason, reason))
             throw new InvalidOperationException("设备裁决回执与当前请求不匹配，已拒绝应用。");
+        SelectedConflictDevice = null;
+        DecisionReason = string.Empty;
         ExpectedVersionText = result.Version.ToString(System.Globalization.CultureInfo.InvariantCulture);
         inputVersion = _decisionInputVersion;
-        var retainedNumber = SelectedRow?.ConflictingDevices.FirstOrDefault(device => device.DeviceId == result.AuthorizedDeviceId)?.ClientNumber;
         var success = $"已保留设备{(retainedNumber is null ? string.Empty : " " + retainedNumber)}继续答题，另一设备已停止答题。";
         if (result.Reason.Length > 0) success += $"备注：{result.Reason}";
         try
         {
-            await LoadAsync();
+            await LoadSnapshotAsync(keepRowsOnError: true);
             if (context == _contextVersion && operation == _decisionRequestVersion && inputVersion == _decisionInputVersion)
+            {
+                _statusIsPlaceholder = false;
                 Status = success;
+            }
         }
         catch (Exception exception)
         {
             if (context == _contextVersion && operation == _decisionRequestVersion && inputVersion == _decisionInputVersion)
+            {
+                _statusIsPlaceholder = false;
                 Status = $"{success}但列表刷新失败：{FriendlyErrors.Describe(exception)}请点击“刷新”，不要重复操作。";
+            }
         }
     }
 

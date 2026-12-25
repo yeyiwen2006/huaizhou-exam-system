@@ -27,6 +27,8 @@ public interface IParticipationTransaction
 
     DeviceConflict? FindConflict(string participationId);
 
+    bool WasRevokedSince(string participationId, string deviceId, DateTimeOffset authenticatedAt);
+
     ParticipationIdempotencyRecord? FindIdempotencyRecord(string requestId);
 
     void SaveSession(StudentSession session);
@@ -128,6 +130,10 @@ public sealed class InMemoryParticipationPersistence : IParticipationPersistence
 
         public DeviceConflict? FindConflict(string participationId) =>
             state.Conflicts.GetValueOrDefault(participationId);
+
+        public bool WasRevokedSince(string participationId, string deviceId, DateTimeOffset authenticatedAt) =>
+            state.Audits.Values.Any(audit => audit.ParticipationId == participationId &&
+                audit.RevokedDeviceId == deviceId && audit.DecidedAt >= authenticatedAt);
 
         public ParticipationIdempotencyRecord? FindIdempotencyRecord(string requestId) =>
             state.Idempotency.GetValueOrDefault(requestId);
