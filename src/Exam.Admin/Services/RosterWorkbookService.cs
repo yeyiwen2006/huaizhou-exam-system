@@ -18,6 +18,9 @@ public sealed partial class RosterWorkbookService
 
     public static void WriteAttendance(Stream output, MonitoringSnapshot snapshot)
     {
+        // ClosedXML 把首个单引号当作文本前缀，姓名和试场名中的原字符需另行保留。
+        static string ExcelText(string value) => value.StartsWith('\'') ? "'" + value : value;
+
         using var workbook = new XLWorkbook();
         var sheet = workbook.AddWorksheet("实际参加考试名单");
         string[] headers = ["序号", NameHeader, ClassHeader, AdmissionHeader, "试场", "客户端编号"];
@@ -41,10 +44,10 @@ public sealed partial class RosterWorkbookService
         {
             row++;
             sheet.Cell(row, 1).Value = row - 1;
-            sheet.Cell(row, 2).Value = participant.Name;
+            sheet.Cell(row, 2).Value = ExcelText(participant.Name);
             sheet.Cell(row, 3).Value = ClassNumberText.Normalize(participant.ClassText);
             sheet.Cell(row, 4).Value = participant.AdmissionNo;
-            sheet.Cell(row, 5).Value = participant.RoomGroupName;
+            sheet.Cell(row, 5).Value = ExcelText(participant.RoomGroupName);
             sheet.Cell(row, 6).Value = participant.ClientNumber;
             if (row % 2 == 0)
                 sheet.Range(row, 1, row, headers.Length).Style.Fill.BackgroundColor = XLColor.FromHtml("#EDF4FB");
@@ -202,6 +205,14 @@ public sealed partial class RosterWorkbookService
         {
             yield return "姓名不能为空。 ";
         }
+        else if (name.Length > 120)
+        {
+            yield return "姓名不能超过120字。 ";
+        }
+        else if (name.Any(char.IsControl))
+        {
+            yield return "姓名不能包含换行、制表符等控制字符。 ";
+        }
 
         if (classText.Length == 0)
         {
@@ -223,6 +234,10 @@ public sealed partial class RosterWorkbookService
         else if (!DigitsOnly().IsMatch(admissionNo))
         {
             yield return "准考证号只能包含数字，并按文本保存。 ";
+        }
+        else if (admissionNo.Length > 64)
+        {
+            yield return "准考证号不能超过64位数字。 ";
         }
     }
 

@@ -128,6 +128,11 @@ public partial class WaitingExamPage : UserControl
                 DownloadDetail.Text = $"{value.ReceivedBytes / 1024.0:F0} / {value.TotalBytes / 1024.0:F0} KB";
             });
             var prepared = await _runtime.Manager.PrepareAndDownloadAsync(progress, _lifetime.Token);
+            if (prepared && (_runtime.Manager.CurrentPhase == ExamPackageManager.Phase.Unlocked ||
+                _runtime.Manager.CurrentPhase == ExamPackageManager.Phase.ConfirmedWaiting && !_runtime.NotificationsStarted))
+            {
+                await ConnectNotificationsAsync();
+            }
             if (_runtime.Manager.CurrentPhase == ExamPackageManager.Phase.Withdrawn)
             {
                 // 崩溃前退出的回执可能刚在恢复时重放成功，按已确认的退出结果返回。
@@ -140,6 +145,12 @@ public partial class WaitingExamPage : UserControl
             if (!prepared)
             {
                 var manager = _runtime.Manager;
+                if (manager.DeviceDecisionPending) return;
+                if (manager.CurrentPhase == ExamPackageManager.Phase.Revoked)
+                {
+                    ErrorBanner.Show(manager.LastError ?? "本机已无答题授权，请联系监考人员。");
+                    return;
+                }
                 var message = manager.HasPackage
                     ? "考试说明获取失败！请点击“重新下载”。"
                     : "试题获取失败！请点击“重新下载”。";
@@ -288,8 +299,7 @@ public partial class WaitingExamPage : UserControl
 
             SetBusy(true, "正在退出考试…");
             ErrorBanner.Hide();
-            if (_runtime is not null && !_runtime.Manager.ExamEnded && _runtime.Manager.CurrentPhase != ExamPackageManager.Phase.Withdrawn &&
-                (_runtime.Manager.Participation?.BusinessState == ParticipationBusinessState.Waiting || _runtime.Manager.HasPendingConfirmation))
+            if (_runtime?.Manager.RequiresWithdrawal == true)
             {
                 var response = await _runtime.Manager.WithdrawAsync(_lifetime.Token);
                 if (response?.IsSuccess != true || response.Result?.BusinessState != ParticipationBusinessState.NotParticipating)
@@ -412,6 +422,7 @@ public partial class WaitingExamPage : UserControl
             manager?.CurrentPhase is ExamPackageManager.Phase.Unlocked or ExamPackageManager.Phase.Ended or ExamPackageManager.Phase.Withdrawn
             ? Visibility.Collapsed : Visibility.Visible;
         RetryConnectionButton.Visibility = _runtime?.LocalRecoveryChecked == true && !_runtime.HasFixedSubmission &&
+            manager?.DeviceDecisionPending == false &&
             manager?.Participation is not null && !manager.ExamEnded && manager.CurrentPhase != ExamPackageManager.Phase.Revoked
             ? Visibility.Visible : Visibility.Collapsed;
         RetryDownloadButton.IsEnabled = !_busy && !_recovering;
@@ -528,7 +539,7 @@ public partial class WaitingExamPage : UserControl
     {
         if (_lifetime.IsCancellationRequested || _navigated || _busy || _recovering ||
             _runtime is not { LocalRecoveryChecked: true, HasFixedSubmission: false } runtime ||
-            runtime.Manager is not { ExamEnded: false } manager ||
+            runtime.Manager is not { ExamEnded: false, DeviceDecisionPending: false } manager ||
             manager.CurrentPhase is ExamPackageManager.Phase.Unlocked or ExamPackageManager.Phase.Revoked or ExamPackageManager.Phase.Withdrawn ||
             manager.Participation?.BusinessState is not (ParticipationBusinessState.Waiting or ParticipationBusinessState.Answering)) return;
         var start = manager.OverriddenScheduledStart ?? _exam.ScheduledStart;
@@ -553,10 +564,11 @@ public partial class WaitingExamPage : UserControl
                 return;
             }
             if (manager.ExamEnded || manager.CurrentPhase is ExamPackageManager.Phase.Revoked or ExamPackageManager.Phase.Withdrawn ||
-                !await manager.PrepareAndDownloadAsync(ct: _lifetime.Token) ||
-                manager.CurrentPhase != ExamPackageManager.Phase.Downloaded) return;
-            var confirmation = await manager.ConfirmParticipationAsync(_lifetime.Token);
-            if (confirmation?.IsSuccess == true) await ConnectNotificationsAsync();
+                !await manager.PrepareAndDownloadAsync(ct: _lifetime.Token)) return;
+            if (manager.CurrentPhase == ExamPackageManager.Phase.Downloaded &&
+                (await manager.ConfirmParticipationAsync(_lifetime.Token))?.IsSuccess != true) return;
+            if (manager.CurrentPhase is ExamPackageManager.Phase.Unlocked or ExamPackageManager.Phase.ConfirmedWaiting)
+                await ConnectNotificationsAsync();
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
         catch (Exception error) when (IsRecoverable(error))
@@ -600,6 +612,8 @@ public partial class WaitingExamPage : UserControl
 
     private void RefreshRuntimeError()
     {
+        if (_runtime?.Manager is { DeviceDecisionPending: true } or { CurrentPhase: ExamPackageManager.Phase.Revoked })
+            return;
         var connectionError = _runtime?.ConnectionError;
         if (string.IsNullOrWhiteSpace(connectionError) && _runtime?.Manager is { ExamStarted: true, ExamEnded: false, LastError: { Length: > 0 } unlockError } manager &&
             manager.CurrentPhase != ExamPackageManager.Phase.Unlocked)

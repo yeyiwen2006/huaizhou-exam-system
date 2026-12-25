@@ -25,6 +25,7 @@ public partial class ExamInProgressPage : UserControl
     private readonly MainWindow.Navigation _navigation;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly SubmissionSyncService _sync;
+    private readonly PaperUpdateCoordinator _paperUpdate;
     private bool _retryingLocalSave;
     private bool _submitting;
     private bool _answerBusy;
@@ -90,8 +91,9 @@ public partial class ExamInProgressPage : UserControl
         _sync.StatusChanged += OnSyncStatusChanged;
 
         // 在线更新：编排器状态与切换结果驱动提示横幅与复核记录。
-        runtime.PaperUpdate.StatusChanged += OnPaperUpdateStatusChanged;
-        runtime.PaperUpdate.UpdateInstalled += OnPaperUpdateInstalled;
+        _paperUpdate = runtime.PaperUpdate;
+        _paperUpdate.StatusChanged += OnPaperUpdateStatusChanged;
+        _paperUpdate.UpdateInstalled += OnPaperUpdateInstalled;
 
         QuestionView.OptionClicked += OnOptionClicked;
         QuestionView.AbstainClicked += OnAbstainClicked;
@@ -129,8 +131,9 @@ public partial class ExamInProgressPage : UserControl
             _lifetime.Cancel();
             DetachFocusWindow();
             _runtime.StateChanged -= OnRuntimeStateChanged;
-            _runtime.PaperUpdate.StatusChanged -= OnPaperUpdateStatusChanged;
-            _runtime.PaperUpdate.UpdateInstalled -= OnPaperUpdateInstalled;
+            // 撤权返回时会话已释放，直接解除本页原先的订阅。
+            _paperUpdate.StatusChanged -= OnPaperUpdateStatusChanged;
+            _paperUpdate.UpdateInstalled -= OnPaperUpdateInstalled;
             _sync.StatusChanged -= OnSyncStatusChanged;
             QuestionView.OptionClicked -= OnOptionClicked;
             QuestionView.AbstainClicked -= OnAbstainClicked;

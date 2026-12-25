@@ -194,6 +194,20 @@ public sealed class PostgresParticipationPersistence(NpgsqlDataSource dataSource
                 : null;
         }
 
+        public bool WasRevokedSince(string participationId, string deviceId, DateTimeOffset authenticatedAt)
+        {
+            using var command = CreateCommand("""
+                SELECT EXISTS (
+                    SELECT 1 FROM exam.device_decision_audits
+                     WHERE participation_id = @participation_id AND revoked_device_id = @device_id
+                       AND decided_at >= @authenticated_at);
+                """);
+            command.Parameters.AddWithValue("participation_id", participationId);
+            command.Parameters.AddWithValue("device_id", deviceId);
+            command.Parameters.AddWithValue("authenticated_at", authenticatedAt.ToUniversalTime());
+            return (bool)command.ExecuteScalar()!;
+        }
+
         public ParticipationIdempotencyRecord? FindIdempotencyRecord(string requestId)
         {
             LockLogicalKey($"participation-request:{requestId}");

@@ -319,22 +319,26 @@ public sealed partial class StudentExamRuntime(
                         previous.EntryVersion == context.EntryVersion &&
                         previous.AuthorizationVersion == context.AuthorizationVersion &&
                         previous.DeviceId == context.DeviceId &&
-                        context.PaperVersion > previous.PaperVersion &&
-                        Answers.Status == AnswerSessionStatus.Active)
+                        context.PaperVersion > previous.PaperVersion)
                     {
-                        // 试卷修订：同一参试/设备/授权下仅版本提升时，
-                        // 答案、标记与当前题结转为新版本继续作答，不清空不重建。
-                        var switched = await Answers.SwitchPaperVersionAsync(
-                            context.PaperVersion, _paper?.Structure, ct);
-                        if (switched.Succeeded)
+                        // 开考时可能同时更换了试卷。仅解除原授权的时间暂停，答案版本结转后再上报进度。
+                        Interlocked.Exchange(ref _paperUpdateCommitting, 1);
+                        try
                         {
-                            _answerContext = context;
-                            _localStateError = null;
+                            Answers.ResumeAfterSchedule(previous);
+                            if (Answers.Status != AnswerSessionStatus.Active && !Answers.HasPendingPaperUpdate) return;
+                            var switched = await Answers.SwitchPaperVersionAsync(context.PaperVersion, _paper.Structure, ct);
+                            if (switched.Succeeded)
+                            {
+                                _answerContext = context;
+                                _localStateError = null;
+                            }
+                            else
+                            {
+                                _localStateError = $"试卷版本切换未完成：{switched.Error} 原答案已保留，请联系考务人员。";
+                            }
                         }
-                        else
-                        {
-                            _localStateError = $"试卷版本切换未完成：{switched.Error} 原答案已保留，请联系考务人员。";
-                        }
+                        finally { Interlocked.Exchange(ref _paperUpdateCommitting, 0); }
                     }
                     else
                     {
@@ -403,11 +407,15 @@ public sealed partial class StudentExamRuntime(
         }
         if (answers.HasPendingPaperUpdate && !answers.HasPendingSubmission)
         {
-            PaperUpdate.Retry();
+            if (Manager.Descriptor?.PaperVersion > answers.PaperVersion)
+                await SynchronizeLocalAnswersAsync(ct);
+            else PaperUpdate.Retry();
             return;
         }
         var result = await answers.RetrySaveAsync(ct);
         _localStateError = result.Succeeded ? null : result.Error;
+        if (result.Succeeded && Manager.Descriptor?.PaperVersion > answers.PaperVersion && !HasFixedSubmission)
+            await SynchronizeLocalAnswersAsync(ct);
         NotifyStateChanged();
     }
 

@@ -18,7 +18,8 @@ public sealed partial class PreparedExamImport
     internal long ConnectionGeneration { get; set; }
     internal string? LogicalServerId { get; set; }
     internal long ExpectedSettingsVersion { get; set; }
-    public string ExamName => Manifest.ExamName;
+    // 更名后仍沿用归档中的题目路径，发布确认按考试目录中的现名显示。
+    public string ExamName { get; internal set; }
     public string PreviewDirectory => Workspace.Root;
     public bool PublicationAttempted => Upload is not null;
 
@@ -201,9 +202,11 @@ public sealed partial class PreparedExamImport
                 LogicalServerId = state.ServerId, ConnectionGeneration = api.Generation, _fingerprints = state.Hashes
             };
             await prepared.VerifyUnchangedAsync(ct);
-            await api.GetExamAsync(state.Expected.ExamId, ct); // Read only: establish the logical server, not success.
-            if (api.Generation != prepared.ConnectionGeneration || api.ServerId != state.ServerId)
-                throw new InvalidOperationException("预览不属于当前服务器，请连接生成该预览时的服务器。");
+            var detail = await api.GetExamDetailAsync(state.Expected.ExamId, ct);
+            if (api.Generation != prepared.ConnectionGeneration || api.ServerId != state.ServerId ||
+                detail.Summary.ExamId != state.Expected.ExamId)
+                throw new InvalidOperationException("预览与当前服务器或考试不符，请核对连接和考试。");
+            prepared.ExamName = detail.Summary.Name;
             var uploadPath = Path.Combine(workspace.Root, "upload.json");
             if (File.Exists(uploadPath))
             {

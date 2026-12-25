@@ -39,7 +39,7 @@
 | COV-033 | 新建考试 | src/Exam.Admin/ViewModels/ExamHomeViewModel.cs | exams create | 入口已实现；模块验证由对应 profile 报告核对 |
 | COV-034 | 修改设置 | src/Exam.Admin/ViewModels/ExamHomeViewModel.cs | exams update | 入口已实现；模块验证由对应 profile 报告核对 |
 | COV-035 | 学生可见性 | src/Exam.Admin/ViewModels/ExamHomeViewModel.cs | exams visibility | 入口已实现；模块验证由对应 profile 报告核对 |
-| COV-036 | 名单导入、重复及整批冲突 | src/Exam.Admin/ViewModels/RosterViewModel.cs | roster list / import / update / delete | 名册已由服务器持久化；保留前导零、逐行问题、重复跳过、整批冲突拒绝及版本检查 |
+| COV-036 | 名单导入、重复及整批冲突 | src/Exam.Admin/ViewModels/RosterViewModel.cs | roster list / import / update / delete | 服务器保存名册，班级去掉前导零，准考证号保留前导零。逐行提示问题，跳过重复记录，遇到冲突整批拒绝，并检查版本 |
 | COV-037 | 目录/ZIP 导入 | src/Exam.Admin/ViewModels/ExamImportViewModel.cs | import preview 目录或ZIP --exam 名称 --output 目录 | GUI目录/ZIP选择与CLI已接同一准备流程；预览不等于发布 |
 | COV-038 | 依赖检查 | src/Exam.Admin/ViewModels/ExamImportViewModel.cs | import verify / import preview | GUI/CLI已接清单、路径和编译依赖检查；失败不发布 |
 | COV-039 | 编译 | src/Exam.Admin/ViewModels/ExamImportViewModel.cs | import verify / import preview | GUI/CLI已接逐题编译和坐标提取；真实版式仍需预览确认 |

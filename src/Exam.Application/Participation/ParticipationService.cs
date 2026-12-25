@@ -153,23 +153,27 @@ public sealed class ParticipationService(
             }
 
             EnsureExamAllowedNow(exam, _timeProvider.GetUtcNow(), IsActualParticipation(participation));
+            // 登录就可能触发裁决。落选设备的候考轮询或旧请求重放不能重新创建同一冲突。
+            var otherDevice = participation is not null && participation.AuthorizedDeviceId != session.DeviceId;
+            var conflict = otherDevice ? transaction.FindConflict(participation!.ParticipationId) : null;
+            if (otherDevice && conflict is null &&
+                transaction.WasRevokedSince(participation!.ParticipationId, session.DeviceId, session.AuthenticatedAt))
+            {
+                throw Error(ParticipationErrorCodes.AuthorizationRevoked, "考务人员已选择其他设备，本机不能继续参加本场考试。");
+            }
+
             var result = RunIdempotent(transaction, request.RequestId, "participation.prepare", request, () =>
             {
-                if (participation is not null &&
-                    !StringComparer.Ordinal.Equals(participation.AuthorizedDeviceId, session.DeviceId))
+                if (otherDevice && participation is not null)
                 {
-                    var conflict = transaction.FindConflict(participation.ParticipationId);
                     if (conflict is not null && !StringComparer.Ordinal.Equals(conflict.PendingDeviceId, session.DeviceId))
                     {
                         throw Error(ParticipationErrorCodes.DeviceDecisionPending, "已有另一台设备等待裁决。");
                     }
 
-                    conflict ??= new DeviceConflict(
-                        participation.ParticipationId,
-                        participation.AuthorizedDeviceId,
-                        session.DeviceId,
-                        now);
-                    transaction.SaveConflict(conflict);
+                    if (conflict is null)
+                        transaction.SaveConflict(new DeviceConflict(participation.ParticipationId,
+                            participation.AuthorizedDeviceId, session.DeviceId, now));
                     return new EntryPreparationResult(
                         $"conflict:{participation.ParticipationId}:{session.DeviceId}",
                         request.ExamId,
@@ -397,7 +401,6 @@ public sealed class ParticipationService(
         Require(request.SelectedDeviceId, nameof(request.SelectedDeviceId));
         Require(request.OperatorId, nameof(request.OperatorId));
         request = request with { Reason = request.Reason?.Trim() ?? string.Empty };
-        var now = _timeProvider.GetUtcNow();
         if (!await deviceCredentialValidator.IsActiveDeviceAsync(request.SelectedDeviceId, cancellationToken)
                 .ConfigureAwait(false))
         {
@@ -437,7 +440,7 @@ public sealed class ParticipationService(
                     decided.AuthorizationVersion,
                     request.OperatorId,
                     request.Reason,
-                    now);
+                    _timeProvider.GetUtcNow());
                 transaction.SaveParticipation(decided);
                 transaction.RemoveConflict(participation.ParticipationId);
                 transaction.SaveDecisionAudit(audit);
