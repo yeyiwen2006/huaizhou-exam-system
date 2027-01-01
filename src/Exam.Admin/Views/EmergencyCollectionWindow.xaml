@@ -25,11 +25,11 @@
                   HorizontalScrollBarVisibility="Auto" VerticalScrollBarVisibility="Auto" SelectionMode="Single">
             <DataGrid.Columns>
                 <DataGridTextColumn Header="姓名" Binding="{Binding Name}" Width="SizeToCells" MinWidth="112"/>
-                <DataGridTextColumn Header="准考证号" Binding="{Binding Admission}" Width="134"/>
-                <DataGridTextColumn Header="学生端编号" Binding="{Binding Device}" Width="130"/>
-                <DataGridTextColumn Header="已答题数" Binding="{Binding Count}" Width="98"/>
-                <DataGridTextColumn Header="备份方式" Binding="{Binding Source}" Width="115"/>
-                <DataGridTextColumn Header="最后保存" Binding="{Binding Saved}" Width="110"/>
+                <DataGridTextColumn Header="准考证号" Binding="{Binding Admission}" Width="SizeToCells" MinWidth="126"/>
+                <DataGridTextColumn Header="学生端编号" Binding="{Binding Device}" Width="130" MinWidth="120"/>
+                <DataGridTextColumn Header="已答题数" Binding="{Binding Count}" Width="98" MinWidth="88"/>
+                <DataGridTextColumn Header="备份方式" Binding="{Binding Source}" Width="115" MinWidth="100"/>
+                <DataGridTextColumn Header="最后保存" Binding="{Binding Saved}" Width="110" MinWidth="96"/>
                 <DataGridTextColumn Header="考试状态" Binding="{Binding State}" Width="*" MinWidth="144"/>
             </DataGrid.Columns>
         </DataGrid>
