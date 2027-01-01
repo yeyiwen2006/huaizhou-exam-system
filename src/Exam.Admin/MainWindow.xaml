@@ -705,7 +705,7 @@
                                         Margin="0,0,10,0" Padding="16,0" VerticalAlignment="Top" Click="OnEmergencyCollection"/>
                                 <TextBlock Text="考生状态" Style="{StaticResource CardHeading}" VerticalAlignment="Center" Margin="0" />
                             </DockPanel>
-                            <WrapPanel Margin="0,0,0,12">
+                            <WrapPanel Margin="0,0,0,10">
                                 <StackPanel Margin="0,0,12,8">
                                     <TextBlock Text="试场" Style="{StaticResource FormLabel}"/>
                                     <ComboBox Width="150" ItemsSource="{Binding Monitoring.RoomGroupOptions}" SelectedItem="{Binding Monitoring.RoomGroupFilter, Mode=TwoWay}"/>
@@ -732,12 +732,12 @@
                                 </StackPanel>
                             </WrapPanel>
                             <WrapPanel Margin="0,0,0,8">
-                                <Border Style="{StaticResource Card.Info}" Padding="12,6" Margin="0,0,10,12">
+                                <Border Style="{StaticResource Card.Info}" Padding="12,6" Margin="0,0,10,10">
                                     <TextBlock Text="{Binding Monitoring.CountsText}" Style="{StaticResource OptionalNote}" FontSize="14"
                                                Foreground="{DynamicResource Brush.Primary.Pressed}" FontWeight="Normal" Margin="0"/>
                                 </Border>
-                                <TextBlock Text="{Binding Monitoring.AsOfText}" Style="{StaticResource OptionalNote}" Margin="0,0,0,12" VerticalAlignment="Center"/>
-                                <TextBlock Text="{Binding Monitoring.RefreshNote}" Style="{StaticResource OptionalNote}" Margin="0,0,0,12"
+                                <TextBlock Text="{Binding Monitoring.AsOfText}" Style="{StaticResource OptionalNote}" Margin="0,0,0,10" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding Monitoring.RefreshNote}" Style="{StaticResource OptionalNote}" Margin="0,0,0,10"
                                            VerticalAlignment="Center" TextWrapping="Wrap"/>
                             </WrapPanel>
                             <TextBlock Text="{Binding Monitoring.Status}" Style="{StaticResource OptionalNote}" TextWrapping="Wrap"/>
