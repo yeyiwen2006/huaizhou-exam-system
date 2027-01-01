@@ -203,7 +203,7 @@ public partial class WaitingExamPage : UserControl
                     or ParticipationErrorCodes.AlreadySubmitted;
                 var main = definitive
                     ? "当前不可进入该考试！"
-                    : "参加考试确认未完成，请重新点击“确认参加考试”。";
+                    : "尚未确认参加考试，请重新点击“确认参加考试”。";
                 StudentMessages.ShowWithDetail(ErrorBanner, main, response?.Error?.Message ?? _runtime.Manager.LastError);
                 return;
             }

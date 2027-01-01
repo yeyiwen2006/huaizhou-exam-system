@@ -130,7 +130,7 @@
                             <Border Style="{StaticResource IconTile}" Width="32" Height="32" CornerRadius="8" VerticalAlignment="Center">
                                 <Path Style="{StaticResource IconTile.Glyph}" Data="{StaticResource Icon.Lock}" Width="16" Height="16" />
                             </Border>
-                            <TextBlock Style="{StaticResource SectionTitle}" Text="参加考试确认" Margin="12,0,0,0" VerticalAlignment="Center" />
+                            <TextBlock Style="{StaticResource SectionTitle}" Text="确认参加考试" Margin="12,0,0,0" VerticalAlignment="Center" />
                         </DockPanel>
                         <TextBlock x:Name="ConfirmHint" Style="{StaticResource BodyText}" Margin="0,8,0,0" TextWrapping="Wrap"
                                    Text="试题和考试说明下载完成后，才能确认参加考试。" />
