@@ -145,7 +145,7 @@ sudo systemctl start huaizhou-management huaizhou-business
 
 ## 考前演练与故障处理
 
-1. 在 Windows 考务电脑准备 `management-connection.json`。使用 `deploy/management/Export-AdminConnection.ps1` 时，给导出工具的配置副本仅保留两台的 `Management.ServerId/NodeId/HttpsPort` 和各节点 `BusinessHttpsUrl`。双机同时指定 `-PeerManagementConfigurationPath` 和 `-PeerHostName`。不要向考务端分发数据库口令或 PFX。
+1. 在 Windows 考务端准备 `management-connection.json`。使用 `deploy/management/Export-AdminConnection.ps1` 时，给导出工具的配置副本仅保留两台的 `Management.ServerId/NodeId/HttpsPort` 和各节点 `BusinessHttpsUrl`。双机同时指定 `-PeerManagementConfigurationPath` 和 `-PeerHostName`。不要向考务端分发数据库口令或 PFX。
 2. 在模拟考试中登录、导入含中文文件名的题包、答题和交卷，核对重试回执及成绩。先做一次物理备份并在隔离位置恢复。演练期间保留原库和原答卷。查看服务日志可用 `journalctl -u huaizhou-business -u huaizhou-management -u huaizhou-postgres`。
 3. 切换前必须确认原主机已关机或业务网络已隔离。只断开主备复制连接时，原主机仍可能接收交卷。通过备机的独立管理入口执行接管，核对新主机身份和已确认的答卷。仅在原主机本地保存、尚未复制的写入需要保留原盘核对。
 4. 旧主机保持业务隔离，在旧主机管理入口从现主机重建。等两机状态、流复制、资源和最新确认都追平，再在现主机恢复保护。遇到超时先按原请求号查询，避免重复提交。具体操作见包内 `docs/high-availability-management.md` 和 `docs/backup-and-failover-runbook.md`。

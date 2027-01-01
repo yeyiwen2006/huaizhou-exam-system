@@ -22,7 +22,7 @@ public sealed partial class PostgresExamCatalog(NpgsqlDataSource dataSource, IEx
 {
     private static readonly JsonSerializerOptions Json = JsonDefaults.Create();
 
-    // 实际参试 = 已在等待页确认参试（含开始答题与已交卷）；“收齐”= 已有最终答卷。
+    // 实际参加考试 = 已在等待页确认参加考试（含开始答题与已交卷）；“收齐”= 已有最终答卷。
     private const string CountsSql = """
         (SELECT count(*) FROM exam.participations p
           WHERE p.exam_id = e.exam_id AND p.business_state IN ('waiting', 'answering', 'submitted')) AS actual,

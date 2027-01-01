@@ -4,7 +4,7 @@ Linux 单机的数据库和系统服务安装见 [Linux 部署说明](../../depl
 
 本文供单机部署使用。学校准备了两台服务器时，请按包内的《部署指南》配置两台机器，出故障时打开《故障排查》。
 
-学校的一台 Windows 服务器保存试题、答卷和成绩。你自己的考务电脑、其他考务电脑和机房学生电脑，都连这台服务器。考试可以在校内局域网完成，无需公网域名。本指南用 `192.168.10.20` 和 `exam.campus.example` 举例，部署时换成学校分配的固定 IP 或校内域名。选择一个证书覆盖、办公网和机房网都能访问的地址。
+学校的一台 Windows 服务器保存试题、答卷和成绩。你自己的考务端、其他考务端和机房学生电脑，都连这台服务器。考试可以在校内局域网完成，无需公网域名。本指南用 `192.168.10.20` 和 `exam.campus.example` 举例，部署时换成学校分配的固定 IP 或校内域名。选择一个证书覆盖、办公网和机房网都能访问的地址。
 
 ## 1. 每台电脑拿哪个包
 
@@ -14,14 +14,14 @@ Linux 单机的数据库和系统服务安装见 [Linux 部署说明](../../depl
 | 你自己及其他考务人员的 Windows x64 电脑 | `Exam.admin-win-x64.zip` → `C:\Exam\Admin` | 双击 `启动考务端.cmd` |
 | 机房学生电脑，Windows 10 版本 2004 及以上或 Windows 11，x64 | `Exam.student-win-x64.zip` → `C:\Exam\Student` | 用参加考试的 Windows 用户双击 `启动学生端.cmd` |
 
-完整解压对应的 ZIP，保留里面的目录结构。若要自己从源码生成，在装有项目指定 .NET SDK（版本见 `global.json`）和 PowerShell 7 的构建电脑上双击 `生成部署包.cmd`，从 `artifacts\deployment\日期时间` 取三个包。可以在能联网的电脑上打包，再带到学校。包内自带 .NET 运行时。需要现场编译 TeX 试题的考务电脑另装 XeLaTeX，学生机无需装 TeX、数据库或 Office。
+完整解压对应的 ZIP，保留里面的目录结构。若要自己从源码生成，在装有项目指定 .NET SDK（版本见 `global.json`）和 PowerShell 7 的构建电脑上双击 `生成部署包.cmd`，从 `artifacts\deployment\日期时间` 取三个包。可以在能联网的电脑上打包，再带到学校。包内自带 .NET 运行时。需要现场编译 TeX 试题的考务端另装 XeLaTeX，学生机无需装 TeX、数据库或 Office。
 
 ## 2. 定好地址、端口和证书
 
 | 从哪里连 | 连到哪里 | 学校网络需要放行什么 |
 | --- | --- | --- |
-| 考务电脑、机房学生电脑 | 业务服务 `https://exam.campus.example/` | 到服务器 TCP 443。开考通知使用同一端口的 WebSocket |
-| 考务电脑 | 管理服务 `https://exam.campus.example:9443/` | 从指定考务电脑或考务网段到服务器 TCP 9443。学生机用不到它 |
+| 考务端、机房学生电脑 | 业务服务 `https://exam.campus.example/` | 到服务器 TCP 443。开考通知使用同一端口的 WebSocket |
+| 考务端 | 管理服务 `https://exam.campus.example:9443/` | 从指定考务端或考务网段到服务器 TCP 9443。学生机用不到它 |
 | 服务器上的业务和管理程序 | 同机的 PostgreSQL 18 | 通常连本机 5432，考务机和学生机都无需直连数据库 |
 
 服务器监听实际网卡 IP 或 `0.0.0.0`。客户端填写固定 IP 或域名。`0.0.0.0` 是监听设置，`localhost` 和 `127.0.0.1` 在机房电脑上都指向那台学生机自身。办公网和机房网若分属不同 VLAN，请让网管按上表放行跨网段访问。自定义业务端口时，客户端写完整地址，例如 `https://exam.campus.example:8443`。
@@ -71,7 +71,7 @@ Invoke-RestMethod 'https://exam.campus.example/health/ready'
 
 ## 4. 配好考务端、学生端，走通一次试考
 
-**考务电脑。** 在服务器运行下面两行，主机名换成管理证书覆盖的实际地址。把生成的 `C:\Exam\AdminConnection\management-connection.json` 放到每台考务电脑的 `Exam.Admin.exe` 旁。文件只含管理地址和节点身份，可以分发给多台考务机。
+**考务端。** 在服务器运行下面两行，主机名换成管理证书覆盖的实际地址。把生成的 `C:\Exam\AdminConnection\management-connection.json` 放到每台考务端的 `Exam.Admin.exe` 旁。文件只含管理地址和节点身份，可以分发给多台考务机。
 
 ```powershell
 New-Item -ItemType Directory -Path C:\Exam\AdminConnection -Force
@@ -92,11 +92,11 @@ C:\Exam\Server\deploy\management\Export-AdminConnection.ps1 -ManagementConfigura
 
 学生首次使用时会在当前 Windows 用户下建立本机身份。制作机房镜像时只分发程序和公共连接配置。`%LOCALAPPDATA%\HuaizhouExam\Student` 含本机身份和答卷恢复数据，不能把已登录的用户目录克隆给其他电脑。有还原卡或重启还原软件的机房，要让这个目录在考试及交卷确认期间保留写入。
 
-**从真实座位试考。** 考务负责人建一场测试考试，导入一名测试学生并发布试题。先让这名学生在机房电脑输入名单中的姓名、班级和准考证号，保留准考证号前导零。学生进入候考页后，考务再开考，观察学生能否收到通知、进入试卷。答一道题并交卷，学生端看到服务器回执后，在另一台考务电脑核对这份答卷，完成计分并导出成绩。
+**从真实座位试考。** 考务负责人建一场测试考试，导入一名测试学生并发布试题。先让这名学生在机房电脑输入名单中的姓名、班级和准考证号，保留准考证号前导零。学生进入候考页后，考务再开考，观察学生能否收到通知、进入试卷。答一道题并交卷，学生端看到服务器回执后，在另一台考务端核对这份答卷，完成计分并导出成绩。
 
 ## 5. 留下第一份备份
 
-管理服务的手工备份要求考试业务已经停止，PostgreSQL 和管理服务仍需运行。把第一次备份安排在试考结束、学生端都已收到回执之后。先在考务电脑用 PowerShell 登录管理服务。
+管理服务的手工备份要求考试业务已经停止，PostgreSQL 和管理服务仍需运行。把第一次备份安排在试考结束、学生端都已收到回执之后。先在考务端用 PowerShell 登录管理服务。
 
 ```powershell
 $cli = 'C:\Exam\Admin\cli\Exam.Cli.exe'
@@ -108,7 +108,7 @@ $env:EXAM_NODE_ID = $connection.nodeId
 & $cli management status
 ```
 
-在服务器的管理员 PowerShell 中运行 `Stop-Service -Name $business`（`$business` 在第 3 节读取，另开窗口时重新读取），确认业务服务已停止。回到考务电脑，在刚才的窗口执行下面的命令。目标是**服务器**上备份根目录下一个尚未使用的子目录。
+在服务器的管理员 PowerShell 中运行 `Stop-Service -Name $business`（`$business` 在第 3 节读取，另开窗口时重新读取），确认业务服务已停止。回到考务端，在刚才的窗口执行下面的命令。目标是**服务器**上备份根目录下一个尚未使用的子目录。
 
 ```powershell
 $backup = [ordered]@{
@@ -122,7 +122,7 @@ $requestFile = Join-Path $env:TEMP ('exam-backup-' + $backup.requestId + '.json'
 & $cli management backup-info --source-directory $backup.destinationDirectory
 ```
 
-备份成功后，记下最后一条返回的 `backupId` 和目录。考务电脑可以直接用下面的命令启动业务，再确认 `/health/ready` 返回 `ready`。日后服务器重启，也可以用同一流程恢复业务。若要单独检查历史备份，在管理配置填好 `Backup:StartupVerificationBackupId`、`Backup:StartupVerificationDirectory`，使配置生效后执行 `management backup-verify`。大备份的完整核验安排在考试时段以外。
+备份成功后，记下最后一条返回的 `backupId` 和目录。考务端可以直接用下面的命令启动业务，再确认 `/health/ready` 返回 `ready`。日后服务器重启，也可以用同一流程恢复业务。若要单独检查历史备份，在管理配置填好 `Backup:StartupVerificationBackupId`、`Backup:StartupVerificationDirectory`，使配置生效后执行 `management backup-verify`。大备份的完整核验安排在考试时段以外。
 
 ```powershell
 & $cli management login
@@ -136,7 +136,7 @@ $startFile = Join-Path $env:TEMP ('exam-start-' + $start.requestId + '.json')
 
 ## 6. 出问题时从哪里查
 
-**考务电脑上的 Agent 有两种运维权限。** 只有考试系统的管理 CLI 时，Agent 应使用已登录该节点的 Windows 用户，从 `management status`、`ha-local-status`、`runtime-logs` 和原 `requestId` 查原因。管理 HTTPS 可用时，Agent 可以重启已停的业务、重查原操作、安排备份和受控恢复。普通启停中断后，查询原请求或发起新的适用操作会核对服务控制器的实际状态。重建、隔离恢复继续按原请求办理。
+**考务端上的 Agent 有两种运维权限。** 只有考试系统的管理 CLI 时，Agent 应使用已登录该节点的 Windows 用户，从 `management status`、`ha-local-status`、`runtime-logs` 和原 `requestId` 查原因。管理 HTTPS 可用时，Agent 可以重启已停的业务、重查原操作、安排备份和受控恢复。普通启停中断后，查询原请求或发起新的适用操作会核对服务控制器的实际状态。重建、隔离恢复继续按原请求办理。
 
 如果管理 HTTPS 自身已经停机，考试系统的 CLI 无法连接。希望 Agent 在考务机上处理这种故障的学校，可以预先单独授权受限 Windows 远程运维，例如通过 JEA 只开放读取相关事件日志、查询指定服务及重启管理服务的命令。需要 Agent 启动 PostgreSQL 时，再授权固定的 PostgreSQL 服务。学校管理员负责配置受托身份、来源和审计。主备接管仍由考务确认旧主已经断电或隔离全部业务网络。机器断电或运维网络中断时，由现场人员处理。
 
@@ -151,7 +151,7 @@ Invoke-Command -ComputerName $examNode -UseSSL -ConfigurationName $examEndpoint 
 
 在试考中让管理服务停止一次，使用同一受限会话对该服务执行学校批准的 `Start-Service`，随后用考试 CLI 读取该节点状态。两台服务器分别演练。需要处理配置错误时，可单独授权恢复预先批准的配置副本，并保留变更记录。
 
-**先从发生故障的那台电脑测。** 在机房电脑执行前两行，在考务电脑还可以执行第三行。替换成学校实际的地址和端口。
+**先从发生故障的那台电脑测。** 在机房电脑执行前两行，在考务端还可以执行第三行。替换成学校实际的地址和端口。
 
 ```powershell
 Test-NetConnection exam.campus.example -Port 443
@@ -183,4 +183,4 @@ Get-Service -Name $business,$management
 
 业务和管理服务各自的受保护运行日志只写警告及以上事件。每个来源的日志写满 8 MiB 后保留一份上一卷，两卷合计最多 16 MiB。若磁盘仍持续变满，先看增长的是哪个目录。PostgreSQL 的事务日志目录 `pg_wal`、数据库备份以及手工重定向的控制台输出各有自己的用途和保留方式。将数据库目录交给数据库管理员处理，保留学生机上的答卷恢复数据。
 
-**单台服务器发生硬件故障。** 考务电脑无法接替单台服务器。机房应保留学生机上的数据，由管理员修复原服务器，或在替换服务器上从备份恢复数据库、配套资源和密钥，再核对业务就绪状态和实际收卷数。以后若加第二台服务器，从当前主机建立副本。双机故障接管前要实际关闭旧主或隔离其业务网络，接管后按考务包内 `docs\high-availability-management.md` 将旧主重建为备机。
+**单台服务器发生硬件故障。** 考务端无法接替单台服务器。机房应保留学生机上的数据，由管理员修复原服务器，或在替换服务器上从备份恢复数据库、配套资源和密钥，再核对业务就绪状态和实际收卷数。以后若加第二台服务器，从当前主机建立副本。双机故障接管前要实际关闭旧主或隔离其业务网络，接管后按考务包内 `docs\high-availability-management.md` 将旧主重建为备机。

@@ -11,7 +11,7 @@ using Exam.Student.Core;
 
 namespace Exam.Student.Views;
 
-/// <summary>等待页完成密文及说明下载后才确认参试，状态由服务器结果和可靠指令驱动。</summary>
+/// <summary>等待页完成密文及说明下载后才确认参加考试，状态由服务器结果和可靠指令驱动。</summary>
 public partial class WaitingExamPage : UserControl
 {
     private readonly MainWindow.Navigation _navigation;
@@ -239,6 +239,7 @@ public partial class WaitingExamPage : UserControl
             server = App.Services.Clock.Server ?? throw new InvalidOperationException("服务器身份尚未核实。");
         }
 
+        if (App.Services.Api is HttpStudentApi http) _runtime.StartCollection(http, App.AppDataDirectory);
         await _runtime.StartNotificationsAsync(participation, server);
         await _runtime.SynchronizeLocalAnswersAsync(_lifetime.Token);
     }
@@ -448,7 +449,7 @@ public partial class WaitingExamPage : UserControl
                 (string.Empty, StatusLevel.Success, "已确认参加考试，请点击“继续参加考试”。"),
             ExamPackageManager.Phase.Downloaded => (string.Empty, StatusLevel.Success, "请阅读考试说明后点击“确认参加考试”。"),
             _ when manager?.DeviceDecisionPending == true =>
-                ("等待监考人员处理", StatusLevel.Warning, "该考生账号已在另一台设备进入本场考试，请联系监考人员。处理完成后本机将自动继续。"),
+                ("等待监考人员处理", StatusLevel.Warning, "该考生账号已在另一台设备进入本场考试，请联系监考人员，如改用当前设备参加考试，则由考务人员选择保留该设备。处理完成后本机将自动继续。"),
             _ when manager?.Participation is { BusinessState: not ParticipationBusinessState.NotParticipating } =>
                 ("正在恢复", StatusLevel.Warning, "已确认参加考试，考试资料正在准备，可点击“重新下载”。"),
             _ => ("尚未确认参加考试", StatusLevel.Info, "试题和考试说明下载完成后，才能确认参加考试。"),
@@ -543,7 +544,7 @@ public partial class WaitingExamPage : UserControl
             manager.CurrentPhase is ExamPackageManager.Phase.Unlocked or ExamPackageManager.Phase.Revoked or ExamPackageManager.Phase.Withdrawn ||
             manager.Participation?.BusinessState is not (ParticipationBusinessState.Waiting or ParticipationBusinessState.Answering)) return;
         var start = manager.OverriddenScheduledStart ?? _exam.ScheduledStart;
-        // 先等实时开考指令，漏收时再错峰查询，避免全场在倒计时归零时同时重复准备和确认参试。
+        // 先等实时开考指令，漏收时再错峰查询，避免全场在倒计时归零时同时重复准备和确认参加考试。
         if (!manager.ExamStarted && (!App.Services.Clock.IsSynchronized ||
             App.Services.Clock.UtcNow - start < _startRecoveryDelay)) return;
         if (_unlockRetryCountdown > 0) { _unlockRetryCountdown--; return; }

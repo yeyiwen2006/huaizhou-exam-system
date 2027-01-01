@@ -1,6 +1,6 @@
 # 成绩报表与导出
 
-考试结束、全部实际参试答卷已持久保存、所有答卷按当前规则计分完成后，考务人员可读取同一快照的五类成绩表并导出 Excel。统计只读取权威答卷和成绩，不修改原始答案。
+考试结束后，服务器收齐所有实际参加考试的考生提交的答卷并按当前规则完成计分，考务人员即可读取同一快照的五类成绩表并导出 Excel。通过考务端补交并取得正式回执的答卷照常计分。仍在等待回执时，可在“学生答案备份”中导出答案快照。
 
 ## 权威读取与一致性
 
@@ -8,7 +8,7 @@
 
 短事务复用 `PostgresActiveNodeWriteGuard`，拒绝备库、只读数据库、未初始化生产主备状态、过期节点或代次。对当前版本行执行不改变业务字段的 WAL 更新并锁定名单版本，再以单条查询取得输入；提交成功后才返回快照。此提交遵循部署已配置的同步持久化策略，不能替代 配置核验和真实双机验收。短事务不包含排名计算、工作簿生成、下载或本地文件保存。
 
-开放状态包括 `examNotEnded`、`noParticipants`、`collecting`、`grading`、`invalidSource`、`ready`。缺卷给出缺失的实际参试者；零实际参试者不开放。单科及该科小题均分只排除该科最终成绩为零者；总均分排除任一科最终成绩为零者。班级内分别筛选。某项样本为空时该项均值及班级排名为 null，显示“无有效样本”；个人表仍保留零分考生。总分样本为空时，单科均分仍可能存在。
+开放状态包括 `examNotEnded`、`noParticipants`、`collecting`、`grading`、`invalidSource`、`ready`。缺卷时列出待回收名单。无人参加考试时不开放报表。单科及该科小题均分只排除该科最终成绩为零者；总均分排除任一科最终成绩为零者。班级内分别筛选。某项样本为空时该项均值及班级排名为 null，显示“无有效样本”；个人表仍保留零分考生。总分样本为空时，单科均分仍可能存在。
 
 为兼容已有封套，`CommonSampleCount`、`ClassAverageRow.SampleCount` 保留名称，仅表示总分共同样本人数；各单科及小题均值使用各自 `ReportMean.SampleCount`。消费端按科目独立重算样本人数和精确均值，不能假定所有表人数相同。
 
@@ -26,7 +26,7 @@
 | `/api/v1/reports/{examId}?snapshotId=...` | `ApiEnvelope<PublishedReport>`；snapshotId 可省略，消费端提供可防止加载时换版 |
 | `/api/v1/reports/{examId}/xlsx?snapshotId=...` | 指定快照的完整 OpenXML 文件；snapshotId 必填 |
 
-schema 1 的 `Result` 是 `ReportCalculationResult` 五表投影，以 camelCase 编码；精确分数为有限小数字符串或 `n/d`，不用浮点数传输。均分字段含 `exact`、`sampleCount`、`display`。公开 DTO 用 `JsonElement` 承载稳定 schema，不让 Contracts 反向依赖 Domain；客户端必须经过 `ReportJson.Read(PublishedReport)` 完整校验。状态须满足已计分≤已回收≤实际参试，缺卷唯一且数量等于差额；ready 须人数为正、三个计数相等、版本有效且有快照，结果人数也须相等。字段 schema 见 `samples/reporting/published-report.schema.json`，可加载合成样例见 `samples/reporting/published-report.synthetic.json`。schema 描述形状及约束说明，算术、开放条件和身份由代码校验。
+schema 1 的 `Result` 是 `ReportCalculationResult` 五表投影，以 camelCase 编码；精确分数为有限小数字符串或 `n/d`，不用浮点数传输。均分字段含 `exact`、`sampleCount`、`display`。公开 DTO 用 `JsonElement` 承载稳定 schema，不让 Contracts 反向依赖 Domain；客户端必须经过 `ReportJson.Read(PublishedReport)` 完整校验。状态须满足已计分≤已回收≤实际参加考试，缺卷唯一且数量等于差额；ready 须人数为正、三个计数相等、版本有效且有快照，结果人数也须相等。字段 schema 见 `samples/reporting/published-report.schema.json`，可加载合成样例见 `samples/reporting/published-report.synthetic.json`。schema 描述形状及约束说明，算术、开放条件和身份由代码校验。
 
 未开放或输入无效返回现有 `REPORT_NOT_READY`，过期指定快照返回 `VERSION_CONFLICT`；身份失败沿用 401/403。成功文件响应含 `X-Exam-Server-Id`、`X-Exam-Node-Id`、`X-Exam-Server-Epoch`、`X-Exam-Report-Snapshot` 和 `X-Exam-Workbook-Sha256`。同代次更换节点、服务身份变化或代次倒退均拒绝。文件长度上限 128 MiB，服务器最多同时生成两个工作簿。
 

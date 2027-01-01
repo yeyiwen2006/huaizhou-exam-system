@@ -53,7 +53,7 @@ public partial class ExamSelectionPage : UserControl
             RefreshCurrentTime();
             _clockTimer.Start();
             _ = RetryConfirmedUploadsAsync();
-            await LoadExamsAsync();
+            await LoadExamsAsync(background: App.Services.Session.HasPendingReceipts);
         };
         Unloaded += (_, _) => { _clockTimer.Stop(); _lifetime.Cancel(); };
     }
@@ -138,6 +138,11 @@ public partial class ExamSelectionPage : UserControl
             return;
         }
 
+        if (App.Services.Session.AwaitingReceipt(examId))
+        {
+            EntryBanner.Show("考务端已保存本场最终答卷，正在等待服务器确认，不能重新作答。");
+            return;
+        }
         if (App.Services.Session.HasSubmitted(examId))
         {
             EntryBanner.Show("当前不可进入该考试！");
@@ -157,7 +162,7 @@ public partial class ExamSelectionPage : UserControl
             return;
         }
 
-        // 进入等待页后才下载、展示说明及确认参试；选择页不重复创建准备请求。
+        // 进入等待页后才下载、展示说明及确认参加考试；选择页不重复创建准备请求。
         _navigation.GoToWaitingExam(overview);
     }
 

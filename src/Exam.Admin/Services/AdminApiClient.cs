@@ -112,6 +112,14 @@ public sealed partial class AdminApiClient : IDisposable
 
     public string? ServerId => _serverId;
     public string OperatorId => _operatorId;
+    internal string AnswerBackupDirectory => Path.Combine(Path.GetDirectoryName(_routingFile)!, "AnswerBackup");
+
+    internal Task<CollectionBatch> PollCopiesAsync(CollectionPoll poll, CancellationToken ct) =>
+        SendAsync<CollectionBatch>(HttpMethod.Post,"api/v1/collection/poll",poll,ct,preserveRequestId:true);
+
+    internal Task<CopyReceipt> ForwardCopyAsync(SignedCopy packet, CancellationToken ct) =>
+        SendAsync<CopyReceipt>(HttpMethod.Post,"api/v1/collection/forward",
+            new ForwardCopy(Guid.NewGuid().ToString("N"),packet),ct,preserveRequestId:true);
 
     public AdminSessionSnapshot? CaptureSession() => IsConfigured && _account is not null && _serverId is not null &&
         _httpClient.DefaultRequestHeaders.Authorization is { Scheme: "Bearer", Parameter: { Length: > 0 } credential }

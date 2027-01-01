@@ -2,7 +2,7 @@ using Exam.Contracts.Submissions;
 
 namespace Exam.Student.Core;
 
-/// <summary>回执只绑定原考试、考生、参试、提交和试卷，不授予重新作答权限。</summary>
+/// <summary>回执只绑定原考试、考生、参加考试、提交和试卷，不授予重新作答权限。</summary>
 internal static class SubmissionReceiptValidation
 {
     public static bool Matches(SubmissionReceipt? receipt, FixedSubmissionRecord record, string examId, string candidateId) =>

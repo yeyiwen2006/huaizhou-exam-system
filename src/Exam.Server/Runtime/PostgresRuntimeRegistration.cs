@@ -68,6 +68,7 @@ public static class PostgresRuntimeRegistration
         services.AddSingleton<Exam.Infrastructure.Postgres.Administration.PostgresDevicePresenceService>();
         services.AddSingleton<Exam.Infrastructure.Postgres.Administration.PostgresDeviceDirectory>();
         services.AddSingleton<Exam.Infrastructure.Postgres.Administration.PostgresMonitoringService>();
+        services.AddSingleton<Exam.Infrastructure.Postgres.Administration.PostgresEmergencyCollection>();
         services.AddBusinessConfirmation(configuration, identity, allowUninitializedFailoverState);
         services.AddSingleton<PostgresMigrationRunner>();
         services.AddSingleton<PostgresReadinessProbe>();

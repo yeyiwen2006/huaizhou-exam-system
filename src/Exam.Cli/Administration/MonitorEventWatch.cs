@@ -19,7 +19,7 @@ public sealed record MonitorEventNotification(
 
 /// <summary>
 /// 监测事件订阅的本地判定：从两次权威快照的差异里找出**新的**设备冲突与失败状态，每类每目标只通知一次。
-/// 冲突按“参试记录 + 涉事设备集合”去重，失败按“参试记录 + 失败种类”去重；
+/// 冲突按“参加考试的记录 + 涉事设备集合”去重，失败按“参加考试的记录 + 失败种类”去重；
 /// 连续两次快照里持续存在的同一冲突不会反复提醒，冲突消失后再出现会重新通知。
 /// </summary>
 public sealed class MonitorEventWatch

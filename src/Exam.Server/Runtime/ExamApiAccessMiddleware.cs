@@ -112,12 +112,12 @@ public sealed class ExamApiAccessMiddleware(RequestDelegate next, BusinessRecove
 
     private static bool IsDeviceRoute(string method, string route)
     {
-        if (HttpMethods.IsPost(method) && route is "/student/presence/open" or "/student/presence")
+        if (HttpMethods.IsPost(method) && route is "/student/presence/open" or "/student/presence" or "/student/answer-key")
         {
             return true;
         }
 
-        if (HttpMethods.IsGet(method) && (route is "/student/exams" or "/student/instructions" or "/student/server-topology"))
+        if (HttpMethods.IsGet(method) && (route is "/student/exams" or "/student/instructions" or "/student/server-topology" or "/student/collection-stations"))
         {
             return true;
         }

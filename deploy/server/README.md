@@ -60,7 +60,7 @@ Windows 主备管理的详细配置继续参照[主备配置模板](../../sample
 
 业务和管理使用不同端口或不同监听 IP。同一 IP 上不要让两个独立进程同时占用 443。管理端口写入部署连接文件，正常登录后复用会话；故障接管可在登录页直接进入管理服务并使用原考务账号独立登录。考务业务登录默认 HTTPS 443；非标准业务端口仍可由部署人员提供完整地址，例如 `https://exam.example.invalid:8443/`。
 
-考务端和服务器都保留正常 HTTPS 证书验证。证书中的域名或 IP 要和实际访问地址相符。使用内部 CA 时，在考务电脑及需要访问对端 HTTPS 的服务器服务账户环境中部署信任链。
+考务端和服务器都保留正常 HTTPS 证书验证。证书中的域名或 IP 要和实际访问地址相符。使用内部 CA 时，在考务端及需要访问对端 HTTPS 的服务器服务账户环境中部署信任链。
 
 | 用途 | 证书配置 |
 | --- | --- |
@@ -108,7 +108,7 @@ Linux 管理认证优先核对数据库。需要停库登录时，在停库前�
 
 ## 把管理连接交给考务端
 
-在具有实际管理配置的机器上导出连接文件。输出目录须已存在，域名或 IP 必须能从考务电脑访问。
+在具有实际管理配置的机器上导出连接文件。输出目录须已存在，域名或 IP 必须能从考务端访问。
 
 ```powershell
 pwsh -File deploy/management/Export-AdminConnection.ps1 -ManagementConfigurationPath "C:\Exam\Exam.Management\appsettings.json" -AdminDirectory "C:\Exam\AdminConnection" -HostName "manage.exam.example.invalid"
@@ -118,7 +118,7 @@ pwsh -File deploy/management/Export-AdminConnection.ps1 -ManagementConfiguration
 
 ## 目标设备联调
 
-在服务器和考务电脑分开的环境中，检查以下操作即可验证本次连接改造。
+在服务器和考务端分开的环境中，检查以下操作即可验证本次连接改造。
 
 1. 考务端只填写业务域名或 IP，完成注册或登录，确认实际使用 HTTPS 443。
 2. 考务登录后进入“服务器管理”，导入目标节点连接，确认无须第二次登录。核对合并后的服务器状态、状态检测，以及最近和历史请求处理状态查询。

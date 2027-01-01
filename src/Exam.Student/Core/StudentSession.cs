@@ -50,6 +50,7 @@ public sealed class StudentSession : ObservableObject
     public bool HasSubmissionRecoveryStatus => !string.IsNullOrEmpty(SubmissionRecoveryStatus);
     public string PresenceStatus { get => _presenceStatus; set => SetProperty(ref _presenceStatus, value); }
     private readonly HashSet<string> _submittedExams = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _awaitingReceipts = new(StringComparer.Ordinal);
 
     public bool IsActivated
     {
@@ -132,6 +133,7 @@ public sealed class StudentSession : ObservableObject
         }
 
         _submittedExams.Clear();
+        _awaitingReceipts.Clear();
         LoginResult = result;
         SubmissionRecoveryStatus = string.Empty;
         Candidate = new SessionCandidate(result.Candidate, result.SessionId);
@@ -150,10 +152,21 @@ public sealed class StudentSession : ObservableObject
         SubmissionRecoveryStatus = string.Empty;
         Candidate = null;
         _submittedExams.Clear();
+        _awaitingReceipts.Clear();
         OnPropertyChanged(nameof(LoginResult));
     }
 
     public bool HasSubmitted(string examId) => _submittedExams.Contains(examId);
+
+    internal void AwaitReceipt(string examId, string name)
+    {
+        if (HasSubmitted(examId)) return;
+        _awaitingReceipts.Add(examId);
+        SubmissionRecoveryStatus = $"“{name}”的最终答卷已由考务端保存，正在等待服务器确认。";
+    }
+
+    internal bool AwaitingReceipt(string examId) => _awaitingReceipts.Contains(examId);
+    internal bool HasPendingReceipts => _awaitingReceipts.Count != 0;
 
     public void RecordSubmission(SubmissionReceipt receipt)
     {
@@ -165,6 +178,7 @@ public sealed class StudentSession : ObservableObject
         }
 
         _submittedExams.Add(receipt.ExamId);
+        _awaitingReceipts.Remove(receipt.ExamId);
     }
 }
 

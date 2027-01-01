@@ -96,12 +96,14 @@ foreach ($client in @('admin', 'student')) {
 Copy-Item -LiteralPath (Join-Path $repository '部署指南.md') -Destination (Join-Path $destination '部署指南.md')
 Copy-Item -LiteralPath (Join-Path $repository '故障排查.md') -Destination (Join-Path $destination '故障排查.md')
 Copy-ReleaseFile 'docs/operations/single-server.md' '.'
+Copy-ReleaseFile 'docs/database-migrations.md' '.'
 Copy-ReleaseFile 'deploy/server/linux.md' '.'
 Copy-ReleaseFile 'deploy/server/linux.md' 'student'
 foreach ($package in @('server', 'admin', 'student')) {
     Copy-ReleaseFile '部署指南.md' $package
     Copy-ReleaseFile '故障排查.md' $package
     Copy-ReleaseFile 'docs/operations/single-server.md' $package
+    Copy-ReleaseFile 'docs/database-migrations.md' $package
     $zip = Join-Path $destination ("Exam.$package-win-x64.zip")
     [IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $destination $package), $zip)
 }
@@ -109,4 +111,4 @@ $linux = Join-Path $destination "server-$LinuxRuntime"
 & (Join-Path $PSScriptRoot 'server/Publish-Server.ps1') -OutputDirectory $linux -Runtime $LinuxRuntime
 [IO.Compression.ZipFile]::CreateFromDirectory($linux, (Join-Path $destination "Exam.server-$LinuxRuntime.zip"))
 Write-Host "部署包已生成，目录为 $destination"
-Write-Host "Windows 服务器用 server，Linux 服务器用 server-$LinuxRuntime。admin 和 student 分别放到 Windows 考务电脑和学生电脑。"
+Write-Host "Windows 服务器用 server，Linux 服务器用 server-$LinuxRuntime。admin 和 student 分别用于 Windows 考务端和学生端。"

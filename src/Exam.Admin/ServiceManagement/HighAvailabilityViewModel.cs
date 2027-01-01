@@ -205,7 +205,7 @@ public sealed partial class ServiceManagementViewModel
             var takeoverTarget = ConfiguredManagementTargets.FirstOrDefault(value => value.NodeId == HighAvailabilityTarget.Trim());
             return takeoverTarget is not null && SelectedNode is { IsPlaceholder: false } selected &&
                 selected.NodeId == takeoverTarget.NodeId && CurrentActiveNodeId != takeoverTarget.NodeId &&
-                selected.Role is "备机" or "角色待核实" &&
+                selected.Role is "备机" or "未核实" &&
                 LocalObservation(takeoverTarget.NodeId) is { AuthenticationRequired: false, Unavailable: false,
                     State: { Role: DeploymentNodeRole.Standby, Reachable: true, DatabaseInRecovery: true } node } local &&
                 local.Epoch >= ReadKnownServerEpoch(takeoverTarget) &&
@@ -441,8 +441,8 @@ public sealed partial class ServiceManagementViewModel
             if (rows.Count < 2 && rows.All(n => n.NodeId != target.NodeId))
                 rows.Add(LocalObservation(target.NodeId) is { } local
                     ? LocalNodeRow(local.State, _time.GetUtcNow() - local.State.ObservedAt < HighAvailabilityStatus.ObservationLifetime,
-                        local.AuthenticationRequired, CurrentActiveNodeId is null ? "角色待核实" : null, local.Unavailable)
-                    : new(target.NodeId, CurrentActiveNodeId is null ? "角色待核实" : target.NodeId == CurrentActiveNodeId ? "主机" : "备机",
+                        local.AuthenticationRequired, CurrentActiveNodeId is null ? "未核实" : null, local.Unavailable)
+                    : new(target.NodeId, CurrentActiveNodeId is null ? "未核实" : target.NodeId == CurrentActiveNodeId ? "主机" : "备机",
                         "待查询", "未核实", "未核实", "未核实", "未核实", "尚未返回", true));
         if (rows.Count == 0) rows.Add(PlaceholderNode(string.IsNullOrWhiteSpace(NodeId) ? "主机（待连接）" : NodeId.Trim()));
         if (rows.Count == 1) rows.Add(PlaceholderNode("另一节点（待核实）"));
@@ -464,7 +464,7 @@ public sealed partial class ServiceManagementViewModel
         OnPropertyChanged(nameof(TargetText)); OnPropertyChanged(nameof(ManagedServersText));
     }
     private static ManagementNodeRow PlaceholderNode(string id) =>
-        new(id, "角色待核实", "待查询", "未核实", "未核实", "未核实", "未核实", "尚未返回", true);
+        new(id, "未核实", "待查询", "未核实", "未核实", "未核实", "未核实", "尚未返回", true);
 
     private ServerCardState ServerState(bool primary)
     {

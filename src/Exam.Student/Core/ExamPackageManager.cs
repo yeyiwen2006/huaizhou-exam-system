@@ -126,7 +126,7 @@ public sealed partial class ExamPackageManager : IDisposable
     public bool ExamStarted => _state.Started;
     public bool ExamEnded => _state.Ended || _terminalInMemory;
     public bool HasPendingConfirmation => _state.PendingConfirm is not null;
-    // 换机后本地可能还保留原参试记录。退出本机页面不能撤掉另一台设备的参试登记。
+    // 换机后本地可能还保留原参加考试的记录。退出本机页面不能撤掉另一台设备的参加考试的登记信息。
     public bool CanLeaveWaitingPage => ExamEnded || CurrentPhase == Phase.Revoked || DeviceDecisionPending || Participation is null ||
         Participation.BusinessState is ParticipationBusinessState.Waiting or ParticipationBusinessState.NotParticipating;
     public bool RequiresWithdrawal => !ExamEnded && !DeviceDecisionPending &&

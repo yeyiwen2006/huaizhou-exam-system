@@ -21,7 +21,10 @@ public partial class MainWindow : Window
     private int _businessPage;
     private bool _confirmingLogout;
 
-    public MainWindow() : this(new MainViewModel(), ServiceManagementViewModel.CreateDefault()) { }
+    public MainWindow() : this(new MainViewModel(), ServiceManagementViewModel.CreateDefault())
+    {
+        EnableAnswerBackup();
+    }
 
     public MainWindow(MainViewModel viewModel) : this(viewModel, ServiceManagementViewModel.CreateDefault()) { }
 
@@ -115,6 +118,15 @@ public partial class MainWindow : Window
     }
 
     private void OnManagementRequested(object sender, RoutedEventArgs e) => OpenManagement();
+
+    private void OnEmergencyCollection(object sender, RoutedEventArgs e)
+    {
+        if (_viewModel.CurrentExam is not { } exam) return;
+        var dialog = new EmergencyCollectionWindow() { Owner = this };
+        OpenCollection(dialog, exam.ExamId);
+        dialog.ShowDialog();
+    }
+
 
     private async void OnLogoutRequested(object sender, RoutedEventArgs e)
     {
@@ -397,6 +409,8 @@ public partial class MainWindow : Window
 
     private void MainWindow_OnClosed(object? sender, EventArgs e)
     {
+        _collection?.Dispose();
+        _backupTimer?.Stop();
         ShutdownUnifiedLogin();
         _viewModel.Connection.PropertyChanged -= OnConnectionPropertyChanged;
         _viewModel.BusinessSessionChanged -= OnBusinessSessionChanged;

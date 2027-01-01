@@ -11,19 +11,20 @@ using Exam.Contracts.Submissions;
 namespace Exam.Admin.ViewModels;
 
 /// <summary>
-/// 考试监控。参试列表、字段、回收人数与未回收名单全部来自服务器一次事务内的权威聚合快照
+/// 考试监控。参加考试的考生列表、字段、回收人数与未回收名单全部来自服务器一次事务内的权威聚合快照
 /// （<c>GET /exams/{examId}/monitoring</c>），不再由考务端拼接多个来源或使用占位值。
 /// 收齐记录仍按历史补取轮询，用于页面重开与断线恢复。
 /// </summary>
 public sealed class MonitoringViewModel : BindableBase, IDisposable
 {
     private readonly AdminApiClient _api;
+    internal Func<string,string,Task>? BeforeDeviceChange { get; set; }
     private readonly IFileDialogService _dialogs;
     private readonly TimeSpan _collectionPollInterval;
     private readonly TimeSpan _monitoringRefreshInterval;
     private CancellationTokenSource? _collectionPolling;
     private CancellationTokenSource? _monitoringRefresh;
-    /// <summary>首次成功读取后清除占位说明，参试和回收人数始终由 CountsText 显示。</summary>
+    /// <summary>首次成功读取后清除占位说明，参加考试和回收人数始终由 CountsText 显示。</summary>
     private bool _statusIsPlaceholder = true;
     private bool _isPageActive;
     private bool _connectionReady;
@@ -44,6 +45,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     private bool _applyingSnapshot;
     private int _actualCount;
     private int _collectedCount;
+    private AnswerBackup? _backup;
     private DateTimeOffset? _asOf;
     private ExamLifecycle _lifecycle = ExamLifecycle.Scheduled;
     private CancellationTokenSource? _batchResend;
@@ -100,7 +102,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         SelectedConflictDevices.Clear();
         if (row is null)
         {
-            // 该考生已经不在本次读取的参试列表里：裁决与重发的输入必须一起清掉，
+            // 该考生已经不在本次读取的参加考试的考生列表里：裁决与重发的输入必须一起清掉，
             // 否则界面上没有可选项、命令却仍然“已武装”，会向已不可见的考生发出请求。
             ParticipationId = SelectedDeviceId = ExpectedVersionText = string.Empty;
             ResendParticipationId = ResendDeviceId = EntryVersionText = AuthorizationVersionText = string.Empty;
@@ -188,6 +190,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         _seenCollectionEventVersions.Clear();
         // 上一场考试的筛选条件对新考试没有意义，且试场可能根本不存在。
         ClearFilters();
+        _backup = null;
         _actualCount = 0;
         _collectedCount = 0;
         _asOf = null;
@@ -278,13 +281,34 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         OnPropertyChanged(nameof(SelectedTableRow));
     }
 
-    // 待开考名单是未回收名单的子集，筛选只影响上方的参试表。
+    // 待开考名单是未回收名单的子集，筛选只影响上方的参加考试的考生表。
     private bool IsVisible(MonitoringRow row) => MatchesFilter(row) || UncollectedRows.Contains(row);
 
     public IReadOnlyList<string> RoomGroupOptions =>
         Rows.Select(row => row.RoomGroup).Distinct(StringComparer.Ordinal).OrderBy(name => name, StringComparer.Ordinal).ToArray();
 
-    public string CountsText => $"实际参加考试 {_actualCount} 人；已回收 {_collectedCount} 份；未回收 {_actualCount - _collectedCount} 份。";
+    internal void UpdateBackup(AnswerBackup? backup)
+    {
+        if (backup is not null && backup.Exam.Info.ExamId != ExamId) return;
+        var previous = CountsText;
+        _backup = backup;
+        if (previous != CountsText) OnPropertyChanged(nameof(CountsText));
+    }
+
+    public string CountsText
+    {
+        get
+        {
+            var students = _backup?.Students ?? [];
+            var total = _asOf is null ? students.Length : _actualCount;
+            var collected = _asOf is null ? students.Count(s => s.Server.ReceiptId is not null) : _collectedCount;
+            var saved = students.Where(s => s.HasAnswers).Select(s =>
+                (s.Server.ParticipationId, s.Server.EntryVersion, s.Server.AuthorizationVersion, s.Server.DeviceId)).ToHashSet();
+            var count = _asOf is null ? saved.Count : Rows.Count(r =>
+                saved.Contains((r.ParticipationId, r.EntryVersion, r.AuthorizationVersion, r.AuthorizedDeviceId)));
+            return $"实际参加考试 {total} 人；已回收 {collected}/{total}；已备份 {count}/{total}";
+        }
+    }
 
     public string AsOfText => _asOf is { } asOf
         ? $"状态读取时间 {asOf.ToOffset(TimeSpan.FromHours(8)):yyyy-MM-dd HH:mm:ss}（考试状态：{LifecycleText}）。"
@@ -938,6 +962,9 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         DeviceDecisionResult result;
         try
         {
+            if (BeforeDeviceChange is not null)
+                await BeforeDeviceChange(participationId, selectedDeviceId);
+            if (context != _contextVersion || operation != _decisionRequestVersion || inputVersion != _decisionInputVersion) return;
             result = await _api.DecideDeviceAsync(participationId, selectedDeviceId, expectedVersion, reason);
         }
         catch when (context != _contextVersion || operation != _decisionRequestVersion || inputVersion != _decisionInputVersion)
@@ -1189,7 +1216,7 @@ public sealed record MonitoringRow(
     public IReadOnlyList<MonitoringCommand> AvailableCommands => Commands ?? [];
     public int AnsweredCount { get; init; }
     public IReadOnlyList<ConflictDevice> ConflictingDevices => ConflictDevices ?? [];
-    public string DeviceConflictText => ConflictingDevices.Count > 0 ? "待裁决" : "";
+    public string DeviceConflictText => ConflictingDevices.Count > 0 ? "待裁决" : "无";
 
     internal bool HasSameContent(MonitoringRow other) =>
         (this with { Commands = other.Commands, ConflictDevices = other.ConflictDevices }) == other &&
@@ -1213,7 +1240,7 @@ public sealed record MonitoringRow(
         participant.ClientNumber,
         participant.RoomGroupId is null || string.IsNullOrWhiteSpace(participant.RoomGroupName) ? "未确定试场" : participant.RoomGroupName,
         MonitoringDisplay.ConnectionState(participant.ConnectionState),
-        string.IsNullOrWhiteSpace(participant.Page) ? "未报告" : participant.Page,
+        MonitoringDisplay.ReportedPage(participant.BusinessState, participant.Page),
         MonitoringDisplay.CurrentAnswer(participant.CurrentQuestionId, participant.Answers, participant.CurrentQuestionNo, participant.CurrentOptionIds),
         MonitoringDisplay.PaperState(participant.InstalledPaperVersion, participant.TargetPaperVersion, participant.DownloadState),
         MonitoringDisplay.CommandSummary(participant.Commands),
@@ -1239,7 +1266,7 @@ public sealed class MonitoringCommandRow(MonitoringCommand command, Action<Monit
         (Command.AcknowledgedAt is { } acknowledged
             ? $"（{Command.Confirmation}，{acknowledged:HH:mm:ss}）"
             : $"（{Command.Confirmation}）") +
-        (Command.CanResend ? "｜可重发" : "｜不可重发");
+        (Command.CanResend ? "，可重发" : "，不可重发");
 }
 
 /// <summary>冲突考生的两台设备对照信息，用于选择保留哪一台。</summary>
@@ -1255,7 +1282,7 @@ public sealed class ConflictDeviceRow(ConflictDevice device, Action<ConflictDevi
     public string AuthorizationText => Device.IsAuthorized ? "当前授权" : "等待裁决";
     public string LastCommunicationText => MonitoringDisplay.LastCommunication(Device.LastCommunicationAt);
     public string LastSyncedText => Device.LastSyncedAt is { } at ? MonitoringDisplay.LastCommunication(at) : "无保存记录";
-    public string ProgressText => Device.LastSyncedAt is null ? "无已同步答案｜" + Device.Page : $"已保存 {Device.SavedAnswerCount} 题｜{Device.Page}";
+    public string ProgressText => Device.LastSyncedAt is null ? "无已同步答案，" + Device.Page : $"已保存 {Device.SavedAnswerCount} 题，{Device.Page}";
     public string DiagnosticText => $"答案存储版本：{Device.AnswerVersion}";
     public bool IsSelected { get => _isSelected; set => SetProperty(ref _isSelected, value); }
 }

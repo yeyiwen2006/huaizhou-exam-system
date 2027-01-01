@@ -20,6 +20,14 @@ public sealed partial class StudentExamRuntime(
     Func<DeviceRecord, ServerNodeEnvelope, IExamCommandFeed>? commandFeedFactory = null) : IAsyncDisposable
 {
     private readonly CancellationTokenSource _lifetime = new();
+    internal StudentCollection? Collection { get; private set; }
+    internal void StartCollection(HttpStudentApi api, string folder)
+    {
+        if (_disposed || _localKey is null || device.ServerId is null || Collection is not null) return;
+        Collection = new StudentCollection(this, api, device, folder);
+        var token = _lifetime.Token;
+        _ = Task.Run(() => Collection.RunAsync(token));
+    }
     private readonly CancellationTokenSource _progressLifetime = new();
     internal CancellationToken ProgressLifetime => _progressLifetime.Token;
     private readonly SemaphoreSlim _answerGate = new(1, 1);

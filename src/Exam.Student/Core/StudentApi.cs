@@ -44,7 +44,7 @@ public interface IStudentApi
     Task<ApiEnvelope<SubmissionReceipt>> SubmitFinalAnswersAsync(
         SubmitFinalAnswersRequest request, CancellationToken ct = default);
 
-    /// <summary>可靠交卷：按参试与设备查询服务器已持有的最终提交及回执，用于丢回执后恢复原结果。</summary>
+    /// <summary>可靠交卷：按参加考试与设备查询服务器已持有的最终提交及回执，用于丢回执后恢复原结果。</summary>
     Task<ApiEnvelope<SubmissionReceipt>> GetSubmissionReceiptAsync(
         string participationId, long entryVersion, string deviceId, long authorizationVersion,
         CancellationToken ct = default);
