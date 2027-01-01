@@ -731,16 +731,15 @@
                                     <Button Content="清除筛选" Style="{StaticResource ActionButton}" Margin="0" VerticalAlignment="Center" Command="{Binding Monitoring.ClearFiltersCommand}"/>
                                 </StackPanel>
                             </WrapPanel>
-                            <Viewbox HorizontalAlignment="Left" Stretch="Uniform" StretchDirection="DownOnly" Margin="0,0,0,16">
-                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                    <Border Style="{StaticResource Card.Info}" Padding="12,6" Margin="0,0,10,0">
-                                        <TextBlock Text="{Binding Monitoring.CountsText}" Style="{StaticResource OptionalNote}" FontSize="14"
-                                                   Foreground="{DynamicResource Brush.Primary.Pressed}" FontWeight="Normal" Margin="0"/>
-                                    </Border>
-                                    <TextBlock Text="{Binding Monitoring.AsOfText}" Style="{StaticResource OptionalNote}" Margin="0" VerticalAlignment="Center"/>
-                                    <TextBlock Text="{Binding Monitoring.RefreshNote}" Style="{StaticResource OptionalNote}" Margin="0" VerticalAlignment="Center"/>
-                                </StackPanel>
-                            </Viewbox>
+                            <WrapPanel Margin="0,0,0,8">
+                                <Border Style="{StaticResource Card.Info}" Padding="12,6" Margin="0,0,10,8">
+                                    <TextBlock Text="{Binding Monitoring.CountsText}" Style="{StaticResource OptionalNote}" FontSize="14"
+                                               Foreground="{DynamicResource Brush.Primary.Pressed}" FontWeight="Normal" Margin="0"/>
+                                </Border>
+                                <TextBlock Text="{Binding Monitoring.AsOfText}" Style="{StaticResource OptionalNote}" Margin="0,0,0,8" VerticalAlignment="Center"/>
+                                <TextBlock Text="{Binding Monitoring.RefreshNote}" Style="{StaticResource OptionalNote}" Margin="0,0,0,8"
+                                           VerticalAlignment="Center" TextWrapping="Wrap"/>
+                            </WrapPanel>
                             <TextBlock Text="{Binding Monitoring.Status}" Style="{StaticResource OptionalNote}" TextWrapping="Wrap"/>
                             <DataGrid ItemsSource="{Binding Monitoring.FilteredRows}" SelectedItem="{Binding Monitoring.SelectedTableRow, Mode=TwoWay}"
                                 SelectionMode="Single" SelectionUnit="FullRow" HorizontalScrollBarVisibility="Auto" Height="300" IsReadOnly="True">
