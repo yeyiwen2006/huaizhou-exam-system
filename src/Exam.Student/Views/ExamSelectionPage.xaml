@@ -50,14 +50,11 @@
                 <controls:Banner x:Name="EntryBanner"
                                 Level="Danger"
                                 Margin="0,16,0,0" />
-                <Grid Margin="0,8,0,0">
-                    <Grid.Resources>
-                        <SolidColorBrush x:Key="Brush.Info.Soft" Color="Transparent" />
-                    </Grid.Resources>
+                <Border Style="{StaticResource Card.Info}" HorizontalAlignment="Left" Margin="0,8,0,0"
+                        Visibility="{Binding HasSubmissionRecoveryStatus, Mode=OneWay, Converter={StaticResource BoolToVis}}">
                     <controls:Banner Message="{Binding SubmissionRecoveryStatus, Mode=OneWay}"
-                                     IsOpen="{Binding HasSubmissionRecoveryStatus, Mode=OneWay}"
-                                     Level="Info" />
-                </Grid>
+                                     Level="Info" IsOpen="True" />
+                </Border>
 
                 <DockPanel Margin="0,12,0,0">
                     <Button DockPanel.Dock="Right"
