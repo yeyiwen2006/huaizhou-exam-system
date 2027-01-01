@@ -306,12 +306,12 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
                 (s.Server.ParticipationId, s.Server.EntryVersion, s.Server.AuthorizationVersion, s.Server.DeviceId)).ToHashSet();
             var count = _asOf is null ? saved.Count : Rows.Count(r =>
                 saved.Contains((r.ParticipationId, r.EntryVersion, r.AuthorizationVersion, r.AuthorizedDeviceId)));
-            return $"实际参加考试 {total} 人；已回收 {collected}/{total}；已备份 {count}/{total}";
+            return $"实际参加考试 {total} 人　　已回收 {collected} 人　　已备份 {count} 人";
         }
     }
 
     public string AsOfText => _asOf is { } asOf
-        ? $"状态读取时间 {asOf.ToOffset(TimeSpan.FromHours(8)):yyyy-MM-dd HH:mm:ss}（考试状态：{LifecycleText}）。"
+        ? $"　状态读取时间 {asOf.ToOffset(TimeSpan.FromHours(8)):yyyy-MM-dd HH:mm:ss}（考试状态：{LifecycleText}）。"
         : string.Empty;
 
     private string LifecycleText => _lifecycle switch
@@ -681,8 +681,8 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     private void ReportAutoRefreshFailure(Exception exception)
     {
         // 只写数据新鲜度提示：状态栏留给考务的操作反馈，自动刷新不覆盖它。
-        RefreshNote = _asOf is { } asOf
-            ? $"自动刷新失败：{FriendlyErrors.Describe(exception)}当前显示的是 {asOf.ToOffset(TimeSpan.FromHours(8)):HH:mm:ss} 读取的状态，请核对网络后重试。"
+        RefreshNote = _asOf is not null && exception is System.Net.Http.HttpRequestException
+            ? "自动刷新失败，请核对网络后重试。"
             : $"自动刷新失败：{FriendlyErrors.Describe(exception)}";
     }
 

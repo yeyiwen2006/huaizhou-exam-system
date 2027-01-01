@@ -69,10 +69,13 @@
                     </StackPanel>
                 </Border>
 
-                <controls:Banner Level="Info"
-                                IsOpen="True"
-                                Message="请阅读考试说明，试题下载完成后点击“确认参加考试”。开考前试题保持加密，开考时自动解锁。"
-                                Margin="0,16,0,0" />
+                <Grid Margin="0,16,0,0">
+                    <Grid.Resources>
+                        <SolidColorBrush x:Key="Brush.Info.Soft" Color="Transparent" />
+                    </Grid.Resources>
+                    <controls:Banner Level="Info" IsOpen="True"
+                                     Message="请阅读考试说明，试题下载完成后点击“确认参加考试”。开考前试题保持加密，开考时自动解锁。" />
+                </Grid>
 
                 <!-- 考试说明（全部科目全部题型） -->
                 <Border Style="{StaticResource Card}" Margin="0,16,0,0">
