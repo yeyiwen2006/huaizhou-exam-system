@@ -449,7 +449,7 @@ public partial class WaitingExamPage : UserControl
                 (string.Empty, StatusLevel.Success, "已确认参加考试，请点击“继续参加考试”。"),
             ExamPackageManager.Phase.Downloaded => (string.Empty, StatusLevel.Success, "请阅读考试说明后点击“确认参加考试”。"),
             _ when manager?.DeviceDecisionPending == true =>
-                ("等待监考人员处理", StatusLevel.Warning, "该考生账号已在另一台设备进入本场考试，请联系监考人员，如改用当前设备参加考试，则由考务人员选择保留该设备。处理完成后本机将自动继续。"),
+                ("等待监考人员处理", StatusLevel.Warning, "该考生账号已在另一台设备进入本场考试，请联系监考人员，如改用本设备，则由考务人员选择保留本设备。处理完成后本机将自动继续。"),
             _ when manager?.Participation is { BusinessState: not ParticipationBusinessState.NotParticipating } =>
                 ("正在恢复", StatusLevel.Warning, "已确认参加考试，考试资料正在准备，可点击“重新下载”。"),
             _ => ("尚未确认参加考试", StatusLevel.Info, "试题和考试说明下载完成后，才能确认参加考试。"),

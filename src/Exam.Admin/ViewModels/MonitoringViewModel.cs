@@ -225,7 +225,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     private string _resendDeviceId = string.Empty;
     private string _entryVersionText = string.Empty;
     private string _authorizationVersionText = string.Empty;
-    private string _status = "选择考试后点击“刷新”，查看实际参加考试考生的在线、作答和回收状态。";
+    private string _status = "选择考试后点击“刷新”，查看实际参加考试的考生是否在线，以及作答和回收进度。";
     private string _refreshNote = string.Empty;
     private string _selectedAnswersText = string.Empty;
     private string _collectionStatus = "尚未查询收齐记录。";
@@ -841,7 +841,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
         }
         Apply(snapshot);
         RefreshNote = string.Empty;
-        Status = _actualCount == 0 ? "本场考试还没有实际参加考试考生。" : string.Empty;
+        Status = _actualCount == 0 ? "目前还没有人参加考试。" : string.Empty;
         _statusIsPlaceholder = _actualCount == 0;
     }
 
