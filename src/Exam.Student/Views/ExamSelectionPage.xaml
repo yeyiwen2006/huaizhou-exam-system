@@ -50,7 +50,7 @@
                 <controls:Banner x:Name="EntryBanner"
                                 Level="Danger"
                                 Margin="0,16,0,0" />
-                <Border Style="{StaticResource Card.Info}" HorizontalAlignment="Left" Margin="0,8,0,0"
+                <Border Style="{StaticResource Card.Info}" Margin="0,8,0,0"
                         Visibility="{Binding HasSubmissionRecoveryStatus, Mode=OneWay, Converter={StaticResource BoolToVis}}">
                     <controls:Banner Message="{Binding SubmissionRecoveryStatus, Mode=OneWay}"
                                      Level="Info" IsOpen="True" />
