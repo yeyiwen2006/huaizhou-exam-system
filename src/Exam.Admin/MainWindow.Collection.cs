@@ -47,19 +47,18 @@ public partial class MainWindow
             var data = service.Read(examId);
             if (data is null)
             {
-                dialog.Present(service.Status,"本机暂无本场考试的备份",[]);
+                dialog.Present(service.Status,"本机暂无本场考试的备份",[],service.Warning);
                 return;
             }
-            var exam = data.Exam;
             var students = data.Students;
             var saved = students.Count(s => s.HasAnswers);
-            var counts = $"实际参加考试 {students.Length} 人　　已备份 {saved} 人　　未备份 {students.Length - saved} 人" +
-                $"　　正式交卷 {students.Count(s => s.Server.ReceiptId is not null)} 人　　待补交 {students.Count(s => s.WaitingFinal)} 人";
+            var counts = $"实际参加考试 {students.Length} 人　已备份 {saved} 人　未备份 {students.Length - saved} 人" +
+                $"　正式交卷 {students.Count(s => s.Server.ReceiptId is not null)} 人　待补交 {students.Count(s => s.WaitingFinal)} 人";
             var rows = students.OrderBy(s => s.Server.Admission).Select(s => new BackupLine(
                 s.Server.Name,s.Server.Admission,s.Server.DeviceNumber,
                 s.HasAnswers ? s.Answers!.Count(item => item.Value.Kind != AnswerKind.Empty).ToString() : "—",
                 s.Source,s.Saved?.ToOffset(TimeSpan.FromHours(8)).ToString("HH:mm:ss") ?? "—",s.State)).ToArray();
-            dialog.Present(service.Status,counts,rows);
+            dialog.Present(service.Status,counts,rows,service.Warning);
         }
         dialog.SaveAsync = path =>
         {

@@ -37,6 +37,13 @@
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Primary}" />
     </Style>
 
+    <Style x:Key="Card.Info" TargetType="Border">
+        <Setter Property="Background" Value="{DynamicResource Brush.Primary.Soft}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource Brush.Primary.Variant}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="8" />
+    </Style>
+
     <!-- 正文 -->
     <Style x:Key="BodyText" TargetType="TextBlock">
         <Setter Property="FontFamily" Value="{DynamicResource Font.Family}" />

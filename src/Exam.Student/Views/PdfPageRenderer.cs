@@ -28,7 +28,7 @@ internal static class PdfPageRenderer
 
     private static BitmapSource RenderCore(PdfPage page, int width, int height)
     {
-        // WARP 是系统自带的软件光栅器，不依赖学生机的独立显卡或厂商驱动。
+        // WARP 是系统自带的软件光栅器，学生端无需独立显卡或厂商驱动。
         const int warp = 5, bgraSupport = 0x20, sdkVersion = 7;
         const int bindRenderTarget = 0x20, bindShaderResource = 0x08, staging = 3, cpuRead = 0x20000, mapRead = 1;
         Marshal.ThrowExceptionForHR(D3D11CreateDevice(0, warp, 0, bgraSupport, 0, 0, sdkVersion,

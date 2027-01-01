@@ -451,7 +451,7 @@ public sealed partial class ConnectionViewModel : BindableBase
 
     public string AccountTitle => _api.Account is { } account && IsConnected
         ? $"{account.DisplayName}（{account.Username}）{(account.IsAdministrator ? " 管理员" : string.Empty)}"
-        : _managementUsername is { } username ? $"{username} · 服务器管理" : string.Empty;
+        : _managementUsername is { } username ? $"{username} 服务器管理" : string.Empty;
 
     /// <summary>登录（沿用原“连接服务器”命令名，供界面和测试共用）。</summary>
     public AsyncRelayCommand ConnectCommand { get; }

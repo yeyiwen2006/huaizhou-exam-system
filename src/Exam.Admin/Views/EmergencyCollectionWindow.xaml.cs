@@ -16,10 +16,11 @@ public partial class EmergencyCollectionWindow : Window
         Present("正在读取本机备份…", "", []);
     }
 
-    internal void Present(string status, string counts, IReadOnlyList<BackupLine> lines)
+    internal void Present(string status, string counts, IReadOnlyList<BackupLine> lines, string warning = "")
     {
-        Status.Text = status;
-        Counts.Text = counts;
+        Counts.Text = counts.Length == 0 ? status : $"{counts}　{status}";
+        Warning.Text = warning;
+        Warning.Visibility = warning.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
         if (Candidates.ItemsSource is not IReadOnlyList<BackupLine> old || !old.SequenceEqual(lines))
             Candidates.ItemsSource = lines;
         Export.IsEnabled = !_exporting && lines.Count > 0;

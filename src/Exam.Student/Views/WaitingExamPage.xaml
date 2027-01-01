@@ -45,23 +45,15 @@
                                 </Border>
                             </Grid>
                         </Border>
-                        <Grid Margin="16,14,28,14">
+                        <Grid Margin="28,22">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <StackPanel>
-                                <StackPanel.Resources>
-                                    <SolidColorBrush x:Key="Brush.Info.Soft" Color="Transparent" />
-                                </StackPanel.Resources>
-                                <DockPanel Margin="12,8,0,4">
-                                    <Path Data="{StaticResource Icon.Clock}" Style="{StaticResource Icon.Stroke}" Margin="0,0,8,0" VerticalAlignment="Center" />
-                                    <TextBlock x:Name="TimeText" Style="{StaticResource BodyText}"
-                                               VerticalAlignment="Center" TextWrapping="Wrap" Text="—" />
-                                </DockPanel>
-                                <controls:Banner Level="Info" IsOpen="True"
-                                                 Message="请阅读考试说明，试题下载完成后点击“确认参加考试”。开考前试题保持加密，开考时自动解锁。" />
-                            </StackPanel>
+                            <DockPanel VerticalAlignment="Center">
+                                <Path Data="{StaticResource Icon.Clock}" Style="{StaticResource Icon.Stroke}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                <TextBlock x:Name="TimeText" Style="{StaticResource BodyText}" VerticalAlignment="Center" Text="—" />
+                            </DockPanel>
                             <TextBlock x:Name="CountdownText"
                                        Grid.Column="1"
                                        Style="{StaticResource SectionTitle}"
@@ -72,6 +64,16 @@
                                        Text="" />
                         </Grid>
                     </StackPanel>
+                </Border>
+
+                <Border Style="{StaticResource Card.Info}" Margin="0,16,0,0" Padding="15,12">
+                    <DockPanel>
+                        <Path Data="M12 3 A9 9 0 1 0 12.001 3 Z M12 10.5 L12 17 M12 7.2 L12 7.3"
+                              Style="{StaticResource Icon.Stroke}" Width="18" Height="18" StrokeThickness="1.6"
+                              Margin="0,0,8,0" VerticalAlignment="Center" />
+                        <TextBlock Style="{StaticResource BodyText}" Foreground="{DynamicResource Brush.Primary.Pressed}"
+                                   VerticalAlignment="Center" Text="请阅读考试说明，试题下载完成后点击“确认参加考试”。开考前试题保持加密，开考时自动解锁。" />
+                    </DockPanel>
                 </Border>
 
                 <!-- 考试说明（全部科目全部题型） -->

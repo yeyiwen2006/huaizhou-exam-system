@@ -22,10 +22,9 @@ internal sealed class AnswerCollection : IDisposable
     public string Operator { get; }
     public long Generation { get; }
     public bool Interrupted => _offline || _expired;
-    public string Status => _problem ?? (_offline
-        ? $"服务器暂时不可用，已保留本机备份。上次连接服务器 {_serverNow?.ToOffset(TimeSpan.FromHours(8)).ToString("HH:mm:ss") ?? "未知"}"
-        : _serverNow is null ? "正在读取本机备份…" : $"上次同步服务器 {_serverNow.Value.ToOffset(TimeSpan.FromHours(8)):HH:mm:ss}") +
-        _networkNotice + _recoveryNotice;
+    public string Status => _problem ?? (_offline ? "服务器暂时不可用" : _serverNow is null ? "正在连接服务器" : "服务器已连接") +
+        $"　上次连接 {_serverNow?.ToOffset(TimeSpan.FromHours(8)).ToString("HH:mm:ss") ?? "—"}";
+    public string Warning => (_networkNotice + _recoveryNotice).Trim();
 
     public AnswerCollection(AdminApiClient api)
     {
@@ -53,11 +52,10 @@ internal sealed class AnswerCollection : IDisposable
                 listener = await Task.Run(() => new CollectionListener(
                     Environment.GetEnvironmentVariable("EXAM_COLLECTION_ADDRESS")), _ct);
                 receiving = Task.Run(() => listener.RunAsync(_store,_ct));
-                _networkNotice = "　当前可直接接收来自学生端的答案。";
             }
             catch (Exception) when (!_ct.IsCancellationRequested)
             {
-                _networkNotice = "　当前无法直接接收来自学生端的答案，请检查本机地址和 TCP 19741 端口。";
+                _networkNotice = "当前无法直接接收来自学生端的答案，请检查本机地址和 TCP 19741 端口。";
             }
             while (!_ct.IsCancellationRequested && Generation == _api.Generation)
             {
