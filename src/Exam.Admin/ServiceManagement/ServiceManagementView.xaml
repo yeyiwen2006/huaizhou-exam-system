@@ -111,7 +111,7 @@
                             </StackPanel>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="备注（选填）" Style="{StaticResource FieldLabel}"/>
-                                <TextBox Style="{StaticResource Management.Field}" Text="{Binding HighAvailabilityReason, UpdateSourceTrigger=PropertyChanged}" MaxLength="500"/>
+                                <TextBox Style="{StaticResource Management.Field}" Margin="0,4,0,12" Text="{Binding HighAvailabilityReason, UpdateSourceTrigger=PropertyChanged}" MaxLength="500"/>
                             </StackPanel>
                         </Grid>
                         <StackPanel Orientation="Horizontal">
