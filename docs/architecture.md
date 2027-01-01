@@ -13,7 +13,7 @@ Exam.Admin / Exam.Cli                 │              │
 
 `Exam.Contracts` 定义跨端数据和序列化契约；`Exam.Domain` 承担状态机、输入规则和精确计算；`Exam.Application` 组织业务与事务边界。`Exam.Infrastructure` 提供 PostgreSQL、资源存储、加密和本机持久化适配。GUI、CLI 和 API 不复制另一套业务判断。
 
-学生端和考务端为 WPF 应用，使用 `Exam.Desktop.Shared` 的主题与控件。学生端使用本地 SQLite WAL/FULL 保存答案、标记、位置、冻结快照和待报事件，设备身份及敏感恢复材料由 Windows 当前用户保护。学生机不承担 TeX 编译。
+学生端和考务端为 WPF 应用，使用 `Exam.Desktop.Shared` 的主题与控件。学生端使用本地 SQLite WAL/FULL 保存答案、标记、位置、冻结快照和待报事件，设备身份及敏感恢复材料由 Windows 当前用户保护。学生端不承担 TeX 编译。
 
 业务服务以数据库事务和唯一约束保存设备编号、名册、参加考试的授权、进度、唯一最终答卷、事件、试卷与规则版本。正式启动不因环境变量而启用内存数据库、无确认应答或未初始化主备状态。
 

@@ -47,7 +47,7 @@ Linux 使用本目录的[节点与数据库配置](appsettings.cluster.linux.exa
 | `HighAvailability:RequiredNodeIds` | 一个或两个不同受管节点，包含本机，与发布公钥和学生信任拓扑一致 |
 | `Database`、`RequestCapacity` | 参考[容量配置](../server-capacity.example.json)，按实际 PostgreSQL 连接预算填写 |
 | `Confirmation` | 本机独立确认目录必需；双机时另配主备标识、对端 HTTPS 地址及受保护的 `PeerToken` |
-| `StudentFailover:Nodes` | 使用可从学生机访问的真实地址、443 端口及实际证书信任值，参考[主备拓扑模板](../student-failover.example.json) |
+| `StudentFailover:Nodes` | 使用可从学生端访问的真实地址、443 端口及实际证书信任值，参考[主备拓扑模板](../student-failover.example.json) |
 | `Backup` | 工具、资源、受保护材料和备份目录。`management backup-verify` 使用已选定备份的目录和标识 |
 
 Windows 主备管理的详细配置继续参照[主备配置模板](../../samples/service-management/appsettings.high-availability.example.json)和[恢复运行手册](../../docs/backup-and-failover-runbook.md)。新数据库的迁移、初始节点状态和复制准备必须在业务开放前完成，不能直接复用旧调试宿主生成的状态。
@@ -73,7 +73,7 @@ Windows 主备管理的详细配置继续参照[主备配置模板](../../sample
 
 `Management:BusinessReadyEndpoint` 要指向这台服务器业务证书覆盖的地址，例如 `https://exam-primary.example.invalid/health/ready`。管理程序在服务器上访问它，因此这个域名也要能从服务器自身正确解析。业务使用共享服务配置时，不再额外设置 `Urls`、`HTTP_PORTS`、`HTTPS_PORTS` 或 `Kestrel:Endpoints`。
 
-防火墙允许考务机和学生机访问业务 HTTPS；管理端口按实际考务机或管理网段开放。PostgreSQL 与节点间确认通信按原主备部署规则开放。`localhost` 永远指发起连接的电脑，跨设备连接文件不能填写办公电脑自身的回环地址。
+防火墙允许考务端和学生端访问业务 HTTPS；管理端口按实际考务端或管理网段开放。PostgreSQL 与节点间确认通信按原主备部署规则开放。`localhost` 永远指发起连接的电脑，跨设备连接文件不能填写办公电脑自身的回环地址。
 
 ## Windows 服务安装
 
@@ -123,7 +123,7 @@ pwsh -File deploy/management/Export-AdminConnection.ps1 -ManagementConfiguration
 1. 考务端只填写业务域名或 IP，完成注册或登录，确认实际使用 HTTPS 443。
 2. 考务登录后进入“服务器管理”，导入目标节点连接，确认无须第二次登录。核对合并后的服务器状态、状态检测，以及最近和历史请求处理状态查询。
 3. 使用管理 CLI 停止业务，保持管理服务和 PostgreSQL 运行，再通过 CLI 启动并确认就绪。考务界面不出现业务启停、按原内容重试或续办原恢复按钮；页面不再单列待核对请求，处理情况由操作结果展示。
-4. 使用测试考试完成题目导入、学生机登录和答卷回收。目录填写目标服务器路径，确认备份实际生成于服务器。
+4. 使用测试考试完成题目导入、学生端登录和答卷回收。目录填写目标服务器路径，确认备份实际生成于服务器。
 5. 分别检查错误账号、错误证书名称和未登录管理请求被拒绝，退出或换账号后不能沿用旧管理权限；再按[验收标准](../../docs/acceptance-criteria.md)执行现场考试及双机验收。
 
 部署后记录操作系统、节点地址、证书信任及上述操作的实际结果。

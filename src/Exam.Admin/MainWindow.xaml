@@ -732,7 +732,7 @@
                                 </StackPanel>
                             </WrapPanel>
                             <WrapPanel VerticalAlignment="Center">
-                                <Border Background="{DynamicResource Brush.Primary.Soft}" CornerRadius="6" Padding="12,6" Margin="0,0,16,10">
+                                <Border Style="{StaticResource Card.Info}" Padding="12,6" Margin="0,0,16,10">
                                     <TextBlock Text="{Binding Monitoring.CountsText}" Style="{StaticResource OptionalNote}" FontSize="14"
                                                Foreground="{DynamicResource Brush.Primary.Pressed}" FontWeight="Normal" Margin="0"/>
                                 </Border>

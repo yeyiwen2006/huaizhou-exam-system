@@ -24,8 +24,8 @@ public sealed partial class ServiceManagementViewModel
         if (connection is null || _disposed || version != _managementSessionVersion) return false;
         SelectCurrentConnection(connection, ReadPendingRequest(connection.Target));
         IsSignedIn = true;
-        Message = "考务服务暂不可用，已进入服务器管理";
-        RecoveryLoginNotice = Message;
+        Message = string.Empty;
+        RecoveryLoginNotice = "考务服务暂不可用，已进入服务器管理";
         _ = RefreshPeerStatusAsync(force: true);
         StartPolling();
         return true;
