@@ -1,3 +1,4 @@
+using System.Text.Json;
 using ClosedXML.Excel;
 using Exam.Admin.ViewModels;
 using Exam.Contracts.Common;
@@ -7,14 +8,16 @@ namespace Exam.Admin.Services;
 
 internal static class AnswerWorkbook
 {
-    public static void Save(string path, AnswerBackup backup)
+    public static void Save(string path, AnswerBackup backup) => SaveExcel(path, stream => Write(stream,backup));
+
+    internal static void SaveExcel(string path, Action<Stream> write)
     {
         var temp = path + "." + Guid.NewGuid().ToString("N") + ".partial";
         try
         {
             using (var stream = new FileStream(temp,FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None))
             {
-                Write(stream,backup);
+                write(stream);
                 stream.Flush(true);
             }
             File.Move(temp,path,true);
@@ -38,6 +41,8 @@ internal static class AnswerWorkbook
             var current = candidate.UseDirect ? candidate.Direct?.Progress : null;
             WriteRow(candidate.Answers,candidate.Source,candidate.State,candidate.Saved,current?.PaperVersion ?? candidate.BestServerCopy.PaperVersion,
                 current?.AnswerVersion ?? candidate.BestServerCopy.AnswerVersion);
+            if (candidate.ServerConflict)
+                WriteRow(server.Answers,"服务器同步","冲突副本，待核对",server.SavedAt,server.PaperVersion,server.AnswerVersion);
             if (candidate.Conflict && candidate.Direct is { } local)
                 WriteRow(local.Progress.Answers,"学生端直传","冲突副本，待核对",local.SavedAt,local.Progress.PaperVersion,local.Progress.AnswerVersion);
 
@@ -83,6 +88,62 @@ internal static class AnswerWorkbook
         if (ordered.Length > 0) sheet.Columns(headers.Length+1,headers.Length+ordered.Length).Width = 13;
         sheet.SheetView.Freeze(1,4);
         if (row > 1) table.SetAutoFilter();
+        // Keep the display sheet human-readable. Import the original IDs and signed packets,
+        // never re-interpret localized option labels, editable status text or device numbers.
+        var data = book.AddWorksheet("答卷副本");
+        data.Visibility = XLWorksheetVisibility.VeryHidden;
+        data.Cell(1,1).Value = "exam-copy-v1";
+        data.Cell(1,2).Value = backup.ServerId;
+        data.Cell(1,3).Value = exam.ExamId;
+        data.Cell(1,4).Value = exam.PaperVersion.ToString();
+        var index = 1;
+        foreach (var candidate in backup.Students)
+        {
+            index++;
+            var copy = new WorkbookCopy(candidate.BestServerCopy, candidate.UseDirect ? candidate.Signed : null,
+                candidate.Conflict || !candidate.WaitingFinal && candidate.Previous?.ReceiptId is not null);
+            var encoded = JsonSerializer.Serialize(copy, Json);
+            const int chunk = 24000;
+            for (var i = 0; i < encoded.Length; i += chunk)
+                data.Cell(index,i / chunk + 1).Value = encoded.Substring(i,Math.Min(chunk, encoded.Length - i));
+        }
         book.SaveAs(output);
+    }
+
+    private static readonly JsonSerializerOptions Json = JsonDefaults.Create();
+    private sealed record WorkbookCopy(CollectionStudent Server, SignedCopy? Packet, bool Conflict);
+
+    internal static IEnumerable<BackupCandidate> Read(string path, AnswerBackup local)
+    {
+        using var book = new XLWorkbook(path);
+        if (!book.TryGetWorksheet("答卷副本", out var data) || data.Cell(1,1).GetString() != "exam-copy-v1")
+            throw new InvalidDataException("请使用新版考务端导出的全场答案表，旧表格缺少原始答卷信息。");
+        if (data.Cell(1,2).GetString() != local.ServerId || data.Cell(1,3).GetString() != local.Exam.Info.ExamId ||
+            data.Cell(1,4).GetString() != local.Exam.Info.PaperVersion.ToString())
+            throw new InvalidDataException("所选答案备份与当前考试或试卷版本不符。");
+        var known = local.Students.ToDictionary(c => c.Server.ParticipationId);
+        foreach (var row in data.RowsUsed().Skip(1))
+        {
+            var item = JsonSerializer.Deserialize<WorkbookCopy>(string.Concat(row.CellsUsed().Select(c => c.GetString())),Json)
+                ?? throw new InvalidDataException("答案备份缺少考生记录。");
+            var server = item.Server;
+            var candidate = new BackupCandidate(server,null,null);
+            if (item.Conflict) { yield return candidate with { ImportConflict = true }; continue; }
+            if (item.Packet is { } packet)
+            {
+                var key = known.GetValueOrDefault(server.ParticipationId)?.Server.PublicKey ?? server.PublicKey;
+                var direct = key is null ? null : packet.Verify(key,local.ServerId);
+                if (direct?.Progress is not { } p || p.ExamId != local.Exam.Info.ExamId ||
+                    p.ParticipationId != server.ParticipationId || p.CandidateId != server.CandidateId ||
+                    p.EntryVersion != server.EntryVersion || p.AuthorizationVersion != server.AuthorizationVersion ||
+                    p.DeviceId != server.DeviceId)
+                {
+                    yield return candidate with { ImportConflict = true };
+                    continue;
+                }
+                candidate = new(server,packet,direct);
+            }
+            yield return candidate;
+        }
     }
 }

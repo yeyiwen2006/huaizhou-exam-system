@@ -93,7 +93,7 @@ public sealed class InMemorySubmissionStore : ISubmissionStore
                     _progressByParticipation.GetValueOrDefault(request.ParticipationId));
             }
             else if (_progressByParticipation.TryGetValue(request.ParticipationId, out var current) &&
-                     request.AnswerVersion <= current.AnswerVersion)
+                     (request.AnswerVersion <= current.AnswerVersion || request.PaperVersion < current.PaperVersion))
             {
                 result = new(ProgressPersistenceStatus.VersionConflict, current);
             }

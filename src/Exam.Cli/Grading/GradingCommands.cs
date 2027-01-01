@@ -41,6 +41,8 @@ internal static partial class ExamCli
                 Console.WriteLine(JsonSerializer.Serialize(new ApiEnvelope<Exam.Contracts.Versioning.ExamVersionSnapshot>(
                     api.ServerId!, api.GradingNodeId!, api.GradingServerEpoch, prepared.Request.RequestId, result, null), JsonDefaults.Create()));
                 WriteSuccessDiagnostic($"规则发布成功：规则版本 {result.Versions.GradingVersion}，试卷版本 {result.Versions.PaperVersion}。原预览可安全重试，不会重复建版。");
+                WriteSuccessDiagnostic(OfflineGradingFile.Save(examReference, prepared.ServerId, result,
+                    prepared.Request.ManifestJson!, prepared.Request.AnswerKeyJson!, inPreview: true));
                 try
                 {
                     var report = await api.GetGradingStatusAsync(prepared.Request.ExamId, cancellationToken);

@@ -219,8 +219,8 @@ public static class SubmissionPolicy
 
     public static bool ConflictsWithProgress(SubmitFinalAnswersRequest request, PersistedProgress? progress) =>
         progress is not null && progress.EntryVersion == request.EntryVersion &&
-        (request.AnswerVersion is { } version
+        (request.PaperVersion < progress.PaperVersion || (request.AnswerVersion is { } version
             ? version < progress.AnswerVersion || version == progress.AnswerVersion &&
                 !PersistedProgress.SameAnswerContent(progress.Answers, request.FrozenAnswers)
-            : !PersistedProgress.SameAnswerContent(progress.Answers, request.FrozenAnswers));
+            : !PersistedProgress.SameAnswerContent(progress.Answers, request.FrozenAnswers)));
 }

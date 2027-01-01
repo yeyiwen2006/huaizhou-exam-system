@@ -76,6 +76,7 @@ public sealed partial class ExamImportWorkspace : IDisposable
                 if ((attributes & FileAttributes.ReparsePoint) != 0)
                     throw new InvalidDataException("试题目录包含链接，已拒绝读取。");
                 var relative = Path.GetRelativePath(source, entry);
+                if (IsScoreFile(relative)) continue;
                 _ = ResolveTarget(relative);
                 if (++count > MaxFiles) throw new InvalidDataException("试题包文件和目录数量超过安全上限。");
                 if ((attributes & FileAttributes.Directory) != 0) { pending.Push(entry); continue; }
@@ -93,6 +94,10 @@ public sealed partial class ExamImportWorkspace : IDisposable
         }
     }
 
+    private static bool IsScoreFile(string path) =>
+        path.EndsWith(".examscore", StringComparison.OrdinalIgnoreCase) ||
+        path.EndsWith(".examscore.partial", StringComparison.OrdinalIgnoreCase);
+
     private async Task ExtractZipAsync(string source, CancellationToken ct)
     {
         RejectLinks(source);
@@ -109,6 +114,7 @@ public sealed partial class ExamImportWorkspace : IDisposable
             if (!names.Add(entry.FullName.TrimEnd('/')))
                 throw new InvalidDataException("ZIP 含重复或仅大小写不同的路径。");
             var target = ResolveTarget(entry.FullName);
+            if (IsScoreFile(entry.FullName)) continue;
             if (entry.FullName.EndsWith('/')) { Directory.CreateDirectory(target); continue; }
             if (entry.Length < 0 || entry.Length > MaxTotalBytes - total)
                 throw new InvalidDataException("ZIP 解压总大小超过安全上限。");

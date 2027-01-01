@@ -70,6 +70,7 @@ public sealed class PostgresEmergencyCollection(NpgsqlDataSource source, Postgre
             WITH current_exams AS MATERIALIZED (
                 SELECT e.exam_id,coalesce(c.exam_name,m.display_name,e.exam_id) AS title,
                        e.scheduled_start,e.scheduled_end,v.schedule_version,v.paper_version,e.lifecycle='ended' AS ended,
+                       v.grading_version,coalesce(v.snapshot#>>'{grading,ruleSetId}','') AS rule_set_id,
                        coalesce(v.snapshot#>'{paper,structure,questions}','[]'::jsonb)::text AS questions
                   FROM exam.exam_entry_access e
                   JOIN exam.version_state v ON v.exam_id=e.exam_id
@@ -85,13 +86,17 @@ public sealed class PostgresEmergencyCollection(NpgsqlDataSource source, Postgre
                    coalesce(f.answer_version,g.answer_version,0),coalesce(f.paper_version,g.paper_version,p.current_paper_version),
                    coalesce(f.received_at,g.last_synced_at),f.receipt_id,k.public_key,stamp.id,
                    CASE WHEN ($1::jsonb->>p.participation_id) IS DISTINCT FROM stamp.id
-                        THEN coalesce(f.frozen_answers,g.answers,'{}'::jsonb)::text END,e.paper_version,p.business_state
+                        THEN coalesce(f.frozen_answers,g.answers,'{}'::jsonb)::text END,e.paper_version,p.business_state,
+                   e.grading_version,e.rule_set_id,
+                   bool_and(gr.submission_id IS NOT NULL) OVER (PARTITION BY e.exam_id)
               FROM current_exams e
               LEFT JOIN exam.participations p ON p.exam_id=e.exam_id AND p.business_state IN ('waiting','answering','submitted')
               LEFT JOIN exam.candidate_roster_entries r ON r.exam_id=p.exam_id AND r.candidate_id=p.candidate_id
               LEFT JOIN exam.activation_devices d ON d.device_id=p.authorized_device_id
               LEFT JOIN exam.participation_progress g ON g.participation_id=p.participation_id AND g.entry_version=p.entry_version
               LEFT JOIN exam.final_submissions f ON f.participation_id=p.participation_id
+              LEFT JOIN exam.grading_results gr ON e.ended AND gr.submission_id=f.submission_id
+                   AND gr.exam_id=e.exam_id AND gr.candidate_id=p.candidate_id AND gr.grading_version=e.grading_version
               LEFT JOIN exam.emergency_answer_keys k ON k.participation_id=p.participation_id AND k.entry_version=p.entry_version
                    AND k.authorization_version=p.authorization_version AND k.device_id=p.authorized_device_id
               CROSS JOIN LATERAL (SELECT concat_ws('/',p.entry_version,p.authorization_version,
@@ -116,7 +121,8 @@ public sealed class PostgresEmergencyCollection(NpgsqlDataSource source, Postgre
                     reader.GetFieldValue<DateTimeOffset>(3), reader.GetInt64(4), reader.GetBoolean(5),
                     questions.ToDictionary(q => q.QuestionId, q => q.QuestionNo), [])
                     { Options = questions.ToDictionary(q => q.QuestionId, q => q.OptionIds.ToArray()),
-                      PaperVersion = reader.GetInt64(23) };
+                      PaperVersion = reader.GetInt64(23), GradingVersion = reader.GetInt64(25),
+                      RuleSetId = reader.GetString(26), ResultsReady = reader.GetBoolean(27) };
             }
             if (reader.IsDBNull(7)) continue;
             string Text(int i) => reader.IsDBNull(i) ? "" : reader.GetString(i);

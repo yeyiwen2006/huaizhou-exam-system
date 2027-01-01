@@ -327,7 +327,8 @@ public sealed class ExamImportViewModel : BindableBase, IDisposable
                 _operationCancellation.Token);
             if (context != _context) return;
             Status = $"已取回试卷版本 {snapshot.Versions.PaperVersion} 的源材料（{read.Manifest!.Files.Count} 个文件）到 {target}；" +
-                "该目录含独立答案，请只在本机保存；改完后用它重新检查。";
+                "该目录含独立答案，请只在本机保存；改完后用它重新检查。" +
+                OfflineGradingFile.SaveFromArchive(target, _api.ServerId!, snapshot, read);
         }
         catch (OperationCanceledException) when (_operationCancellation?.IsCancellationRequested == true)
         { if (context == _context) Status = "取回已取消。"; }
@@ -408,9 +409,10 @@ public sealed class ExamImportViewModel : BindableBase, IDisposable
             ReportFailure("试卷发布结果待核对", Status);
             return;
         }
+        var scoreFile = prepared.SaveScoreFile(actual);
         ClearPreview("已发布");
         ApplyPaperVersion(actual.Versions.PaperVersion);
-        Status = $"正式发布成功：考试 {ExamName}，试卷版本 {actual.Versions.PaperVersion}，规则版本 {actual.Versions.GradingVersion}。学生端更新状态需另行核对。";
+        Status = $"正式发布成功：考试 {ExamName}，试卷版本 {actual.Versions.PaperVersion}，规则版本 {actual.Versions.GradingVersion}。学生端更新状态需另行核对。{scoreFile}";
     }
 
     private void OpenQuestion()

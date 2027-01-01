@@ -9,6 +9,8 @@ internal sealed record BackupLine(string Name, string Admission, string Device, 
 public partial class EmergencyCollectionWindow : Window
 {
     internal Func<string,Task>? SaveAsync { get; set; }
+    internal Func<string, string[], string, Task<string>>? SaveScoresAsync { get; set; }
+    private TemporaryScoresWindow? _scores;
     private bool _exporting;
     public EmergencyCollectionWindow()
     {
@@ -16,14 +18,27 @@ public partial class EmergencyCollectionWindow : Window
         Present("正在读取本机备份…", "", []);
     }
 
-    internal void Present(string status, string counts, IReadOnlyList<BackupLine> lines, string warning = "")
+    internal void Present(string status, string counts, IReadOnlyList<BackupLine> lines, string warning = "",
+        bool showTemporary = false, string? comparison = null)
     {
         Counts.Text = counts.Length == 0 ? status : $"{counts}　{status}";
         Warning.Text = warning;
         Warning.Visibility = warning.Length == 0 ? Visibility.Collapsed : Visibility.Visible;
+        Temporary.Visibility = showTemporary ? Visibility.Visible : Visibility.Collapsed;
+        if (!showTemporary) _scores?.DisableExport();
+        Comparison.Text = comparison ?? "";
+        Comparison.Visibility = string.IsNullOrEmpty(comparison) ? Visibility.Collapsed : Visibility.Visible;
         if (Candidates.ItemsSource is not IReadOnlyList<BackupLine> old || !old.SequenceEqual(lines))
             Candidates.ItemsSource = lines;
         Export.IsEnabled = !_exporting && lines.Count > 0;
+    }
+
+    private void TemporaryClick(object sender, RoutedEventArgs e)
+    {
+        if (SaveScoresAsync is null || !Temporary.IsVisible || _scores is not null) return;
+        _scores = new TemporaryScoresWindow { Owner = this, SaveAsync = SaveScoresAsync };
+        try { _scores.ShowDialog(); }
+        finally { _scores = null; }
     }
 
     private async void ExportClick(object sender, RoutedEventArgs e)

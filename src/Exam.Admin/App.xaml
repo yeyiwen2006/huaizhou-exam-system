@@ -9,6 +9,7 @@
             <ResourceDictionary.MergedDictionaries>
                 <ResourceDictionary Source="pack://application:,,,/Exam.Desktop.Shared;component/Themes/Theme.xaml" />
             </ResourceDictionary.MergedDictionaries>
+            <FontWeight x:Key="Font.Weight.Secondary">Normal</FontWeight>
         </ResourceDictionary>
     </Application.Resources>
 </Application>

@@ -13,28 +13,36 @@ internal sealed record BackupCandidate(CollectionStudent Server, SignedCopy? Sig
     // A restored node can briefly report less progress. Keep the newer local copy without
     // treating its old receipt as confirmation from the current server.
     public CollectionStudent BestServerCopy => Previous ?? Server;
-    public bool Conflict => Direct is { } copy && BestServerCopy.Answers is { } answers &&
-        (BestServerCopy.ReceiptId is not null && copy.SubmissionId is not null ||
-         BestServerCopy.AnswerVersion == copy.Progress.AnswerVersion && BestServerCopy.PaperVersion == copy.Progress.PaperVersion) &&
+    public bool ServerConflict => Previous is { Answers: { } prior } && Server.Answers is { } next &&
+        (Server.ReceiptId is not null || Previous.AnswerVersion == Server.AnswerVersion ||
+         Previous.ReceiptId is not null && Server.AnswerVersion > Previous.AnswerVersion) &&
+        !PersistedProgress.SameAnswerContent(prior, next);
+    public bool ImportConflict { get; init; }
+    public bool Conflict => ImportConflict || ServerConflict || Direct is { } copy && BestServerCopy.Answers is { } answers &&
+        (BestServerCopy.ReceiptId is not null && (copy.SubmissionId is not null ||
+            copy.Progress.AnswerVersion > BestServerCopy.AnswerVersion) ||
+         copy.SubmissionId is not null && copy.Progress.AnswerVersion < BestServerCopy.AnswerVersion ||
+         BestServerCopy.AnswerVersion == copy.Progress.AnswerVersion) &&
         !PersistedProgress.SameAnswerContent(answers, copy.Progress.Answers);
-    public bool UseDirect => Server.ReceiptId is null && Direct is not null &&
-        (Direct.SubmissionId is not null || BestServerCopy.ReceiptId is null && Direct.Progress.AnswerVersion > BestServerCopy.AnswerVersion)
-        && !Conflict;
+    public bool UseDirect => Server.ReceiptId is null && Direct is { } copy && !Conflict &&
+        copy.Progress.PaperVersion >= BestServerCopy.PaperVersion &&
+        (copy.SubmissionId is not null && copy.Progress.AnswerVersion >= BestServerCopy.AnswerVersion ||
+         BestServerCopy.ReceiptId is null && copy.Progress.AnswerVersion > BestServerCopy.AnswerVersion);
     public bool NeedsForward => Signed is not null && Server.ReceiptId is null &&
         (UseDirect || Previous is { ReceiptId: null } && Direct is { } direct &&
-         direct.Progress.AnswerVersion == Previous.AnswerVersion && !Conflict);
+         direct.Progress.AnswerVersion == Previous.AnswerVersion && direct.Progress.PaperVersion >= Previous.PaperVersion && !Conflict);
     public IReadOnlyDictionary<string,AnswerValue>? Answers => UseDirect ? Direct!.Progress.Answers : BestServerCopy.Answers;
     public DateTimeOffset? Saved => UseDirect ? Direct!.SavedAt : BestServerCopy.SavedAt;
     public bool HasAnswers => Answers is { Count: > 0 };
     public bool WaitingFinal => UseDirect && Direct!.SubmissionId is not null;
     public string Source => UseDirect ? "学生端直传" : HasAnswers ? "服务器同步" : "未备份";
     public string State => Conflict ? "答案不同，待核对" : Server.ReceiptId is not null ? "已交卷" :
-        WaitingFinal ? "已锁卷，待补交" : Previous?.ReceiptId is not null ? "原回执待核对" :
+        WaitingFinal ? "已锁定答卷，待补交" : Previous?.ReceiptId is not null ? "原回执待核对" :
         Server.Waiting ? "候考" : "作答中";
 }
 
 internal sealed record BackupExam(CollectionExam Info, string[] Participants);
-internal sealed record AnswerBackup(BackupExam Exam, BackupCandidate[] Students);
+internal sealed record AnswerBackup(BackupExam Exam, BackupCandidate[] Students, string ServerId = "");
 internal sealed record DirectAnswer(SignedCopy Packet, TaskCompletionSource<CollectionReply> Reply);
 
 /// <summary>One protected record per authorization. The roster and its changed records commit together.
@@ -49,6 +57,7 @@ internal sealed class AnswerBackupStore : IDisposable
     private readonly object _writer = new();
     private readonly Dictionary<string,BackupExam> _exams = [];
     private readonly Dictionary<string,BackupCandidate> _people = [];
+    private readonly Dictionary<string,TemporaryResult> _results = [];
 
     public AnswerBackupStore(string root, string serverId, string account)
     {
@@ -68,7 +77,7 @@ internal sealed class AnswerBackupStore : IDisposable
                 PRIMARY KEY(scope, kind, id));
             """;
         cmd.ExecuteNonQuery();
-        cmd.CommandText = "SELECT kind,payload FROM copies WHERE scope=$scope AND kind IN ('exam','student')";
+        cmd.CommandText = "SELECT kind,payload FROM copies WHERE scope=$scope AND kind IN ('exam','student','temporary')";
         cmd.Parameters.AddWithValue("$scope",_scope);
         using var reader = cmd.ExecuteReader();
         while (reader.Read())
@@ -78,6 +87,11 @@ internal sealed class AnswerBackupStore : IDisposable
             {
                 var exam = JsonSerializer.Deserialize<BackupExam>(data,Json)!;
                 _exams[exam.Info.ExamId] = exam;
+            }
+            else if (reader.GetString(0) == "temporary")
+            {
+                var result = JsonSerializer.Deserialize<TemporaryResult>(data,Json)!;
+                _results[result.ExamId] = result;
             }
             else
             {
@@ -103,6 +117,23 @@ internal sealed class AnswerBackupStore : IDisposable
         command.ExecuteNonQuery();
     }
 
+    internal TemporaryResult? Result(string examId)
+    {
+        lock (_gate) return _results.GetValueOrDefault(examId);
+    }
+
+    internal void SaveResult(TemporaryResult result, TemporaryResult? expected = null)
+    {
+        lock (_writer)
+        {
+            if (expected is not null && !ReferenceEquals(_results.GetValueOrDefault(result.ExamId), expected)) return;
+            using var tx = _db.BeginTransaction();
+            Save(tx,"temporary",result.ExamId,result);
+            tx.Commit();
+            lock (_gate) _results[result.ExamId] = result;
+        }
+    }
+
     internal CollectionPoll Poll(CollectionStation? station)
     {
         // A long outage must not strand an unconfirmed final when an exam leaves the daily list.
@@ -112,7 +143,8 @@ internal sealed class AnswerBackupStore : IDisposable
         {
             foreach (var exam in _exams.Values)
             {
-                if (exam.Participants.Any(id => _people[id].NeedsForward))
+                if (exam.Participants.Any(id => _people[id].NeedsForward) ||
+                    _results.GetValueOrDefault(exam.Info.ExamId) is { Comparison: null })
                     pending.Add(exam.Info.ExamId);
                 else if (exam.Info.Ended && exam.Info.End < DateTimeOffset.UtcNow.AddDays(-1))
                     continue;
@@ -125,7 +157,7 @@ internal sealed class AnswerBackupStore : IDisposable
     internal AnswerBackup? Read(string examId)
     {
         lock (_gate) return _exams.TryGetValue(examId,out var exam)
-            ? new(exam,exam.Participants.Select(id => _people[id]).ToArray()) : null;
+            ? new(exam,exam.Participants.Select(id => _people[id]).ToArray(), _serverId) : null;
     }
 
     internal BackupCandidate? Get(string participationId)
@@ -142,9 +174,14 @@ internal sealed class AnswerBackupStore : IDisposable
             foreach (var exam in batch.Exams)
             {
                 var previous = _exams.GetValueOrDefault(exam.ExamId);
+                if (previous is not null && (previous.Info.ScheduleVersion > exam.ScheduleVersion ||
+                    previous.Info.PaperVersion > exam.PaperVersion || previous.Info.GradingVersion > exam.GradingVersion))
+                    continue;
                 var ids = exam.Students.Select(s => s.ParticipationId).ToArray();
                 if (previous is null || !previous.Participants.SequenceEqual(ids) ||
                     previous.Info.ScheduleVersion != exam.ScheduleVersion || previous.Info.Ended != exam.Ended ||
+                    previous.Info.GradingVersion != exam.GradingVersion || previous.Info.RuleSetId != exam.RuleSetId ||
+                    previous.Info.ResultsReady != exam.ResultsReady || previous.Info.End != exam.End ||
                     previous.Info.Name != exam.Name || previous.Info.PaperVersion != exam.PaperVersion)
                 {
                     headers[exam.ExamId] = new(exam with { Students = [] }, ids);
@@ -153,6 +190,9 @@ internal sealed class AnswerBackupStore : IDisposable
                 {
                     var id = row.ParticipationId;
                     var old = _people.GetValueOrDefault(id);
+                    if (old is not null && (old.Server.EntryVersion > row.EntryVersion ||
+                        old.Server.EntryVersion == row.EntryVersion && old.Server.AuthorizationVersion > row.AuthorizationVersion))
+                        continue;
                     var same = old is not null && old.Server.DeviceId == row.DeviceId &&
                         old.Server.CandidateId == row.CandidateId && old.Server.EntryVersion == row.EntryVersion &&
                         old.Server.AuthorizationVersion == row.AuthorizationVersion;
@@ -164,8 +204,11 @@ internal sealed class AnswerBackupStore : IDisposable
                         old.Server.DeviceNumber == row.DeviceNumber && old.Server.Waiting == row.Waiting &&
                         (old.Server.PublicKey ?? []).AsSpan().SequenceEqual(row.PublicKey ?? [])) continue;
                     var previousCopy = same ? old!.BestServerCopy : null;
-                    if (next.ReceiptId is not null ||
-                        previousCopy?.ReceiptId is null && previousCopy?.AnswerVersion <= next.AnswerVersion)
+                    if (previousCopy is not null && next.PaperVersion >= previousCopy.PaperVersion &&
+                        next.AnswerVersion >= previousCopy.AnswerVersion &&
+                        (previousCopy.ReceiptId is null || next.ReceiptId is not null) &&
+                        (next.AnswerVersion > previousCopy.AnswerVersion && previousCopy.ReceiptId is null ||
+                         PersistedProgress.SameAnswerContent(previousCopy.Answers!,next.Answers!)))
                         previousCopy = null;
                     changed[id] = new(next, same ? old!.Signed : null, same ? old!.Direct : null, previousCopy);
                 }
@@ -212,8 +255,21 @@ internal sealed class AnswerBackupStore : IDisposable
                     request.Reply.TrySetResult(new(false));
                     continue;
                 }
+                var latest = current.BestServerCopy;
+                if (p.AnswerVersion < latest.AnswerVersion || p.PaperVersion < latest.PaperVersion ||
+                    (latest.ReceiptId is not null || p.AnswerVersion == latest.AnswerVersion) &&
+                    latest.Answers is { } known && !PersistedProgress.SameAnswerContent(known, p.Answers))
+                {
+                    request.Reply.TrySetResult(new(false));
+                    continue;
+                }
                 if (current.Direct is { } prior)
                 {
+                    if (p.PaperVersion < prior.Progress.PaperVersion)
+                    {
+                        request.Reply.TrySetResult(new(false));
+                        continue;
+                    }
                     if (prior.SubmissionId is not null || prior.Progress.AnswerVersion >= p.AnswerVersion)
                     {
                         if (prior.Progress.AnswerVersion != p.AnswerVersion ||

@@ -144,7 +144,7 @@ public partial class ReportTableView : UserControl
             Text = title,
             FontFamily = TryFindResource("Font.Family") as FontFamily ?? RowsGrid.FontFamily,
             FontSize = TryFindResource("Font.Size.Caption") as double? ?? RowsGrid.FontSize,
-            FontWeight = FontWeights.SemiBold,
+            FontWeight = FontWeights.Normal,
             TextWrapping = TextWrapping.NoWrap
         };
         text.Measure(new Size(double.PositiveInfinity, double.PositiveInfinity));

@@ -546,7 +546,7 @@
                             <TextBlock Text="备注（选填）" Style="{StaticResource FormLabel}" ToolTip="本次试题包修订的备注"/>
                             <TextBox Text="{Binding Import.PublishReason, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FormTextBox}" Margin="0,0,0,12" IsEnabled="{Binding Import.CanEditRevisionDetails}" />
                             <TextBlock Text="变更题号（空格、逗号或顿号分隔；留空＝按内容自动算出）"
-                                       Style="{StaticResource FormLabel}" FontWeight="Bold" TextWrapping="Wrap"/>
+                                       Style="{StaticResource FormLabel}" TextWrapping="Wrap"/>
                             <TextBox Text="{Binding Import.ChangedQuestionsText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FormTextBox}" Margin="0,0,0,12" IsEnabled="{Binding Import.CanEditRevisionDetails}" />
                             <WrapPanel>
                                 <Button Content="选择目录" Style="{StaticResource ActionButton}" Command="{Binding Import.SelectDirectoryCommand}"/>
@@ -706,39 +706,41 @@
                                 <TextBlock Text="考生状态" Style="{StaticResource CardHeading}" VerticalAlignment="Center" Margin="0" />
                             </DockPanel>
                             <WrapPanel>
-                                <StackPanel Margin="0,0,12,8">
+                                <StackPanel Margin="0,0,12,4">
                                     <TextBlock Text="试场" Style="{StaticResource FormLabel}"/>
                                     <ComboBox Width="150" ItemsSource="{Binding Monitoring.RoomGroupOptions}" SelectedItem="{Binding Monitoring.RoomGroupFilter, Mode=TwoWay}"/>
                                 </StackPanel>
-                                <StackPanel Margin="0,0,12,8">
+                                <StackPanel Margin="0,0,12,4">
                                     <TextBlock Text="学生端编号" Style="{StaticResource FormLabel}"/>
                                     <TextBox Width="140" Style="{StaticResource FormTextBox}" Text="{Binding Monitoring.ClientNumberFilter, UpdateSourceTrigger=PropertyChanged}"/>
                                 </StackPanel>
-                                <StackPanel Margin="0,0,12,8">
+                                <StackPanel Margin="0,0,12,4">
                                     <TextBlock Text="姓名" Style="{StaticResource FormLabel}"/>
                                     <TextBox Width="120" Style="{StaticResource FormTextBox}" Text="{Binding Monitoring.NameFilter, UpdateSourceTrigger=PropertyChanged}"/>
                                 </StackPanel>
-                                <StackPanel Margin="0,0,12,8">
+                                <StackPanel Margin="0,0,12,4">
                                     <TextBlock Text="班级" Style="{StaticResource FormLabel}"/>
                                     <TextBox Width="110" Style="{StaticResource FormTextBox}" Text="{Binding Monitoring.ClassFilter, UpdateSourceTrigger=PropertyChanged}"/>
                                 </StackPanel>
-                                <StackPanel Margin="0,0,12,8">
+                                <StackPanel Margin="0,0,12,4">
                                     <TextBlock Text="准考证号" Style="{StaticResource FormLabel}"/>
                                     <TextBox Width="140" Style="{StaticResource FormTextBox}" Text="{Binding Monitoring.AdmissionNoFilter, UpdateSourceTrigger=PropertyChanged}"/>
                                 </StackPanel>
-                                <StackPanel Orientation="Horizontal" Margin="0,0,0,20" VerticalAlignment="Bottom">
+                                <StackPanel Orientation="Horizontal" Margin="0,0,0,16" VerticalAlignment="Bottom">
                                     <CheckBox Content="只看未回收" IsChecked="{Binding Monitoring.OnlyUncollected}" Margin="0,0,12,0" VerticalAlignment="Center"/>
                                     <Button Content="清除筛选" Style="{StaticResource ActionButton}" Margin="0" VerticalAlignment="Center" Command="{Binding Monitoring.ClearFiltersCommand}"/>
                                 </StackPanel>
                             </WrapPanel>
-                            <WrapPanel VerticalAlignment="Center">
-                                <Border Style="{StaticResource Card.Info}" Padding="12,6" Margin="0,0,16,10">
-                                    <TextBlock Text="{Binding Monitoring.CountsText}" Style="{StaticResource OptionalNote}" FontSize="14"
-                                               Foreground="{DynamicResource Brush.Primary.Pressed}" FontWeight="Normal" Margin="0"/>
-                                </Border>
-                                <TextBlock Text="{Binding Monitoring.AsOfText}" Style="{StaticResource OptionalNote}" VerticalAlignment="Center"/>
-                            </WrapPanel>
-                            <TextBlock Text="{Binding Monitoring.RefreshNote}" Style="{StaticResource OptionalNote}" TextWrapping="Wrap" />
+                            <Viewbox HorizontalAlignment="Left" Stretch="Uniform" StretchDirection="DownOnly" Margin="0,0,0,16">
+                                <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
+                                    <Border Style="{StaticResource Card.Info}" Padding="12,6" Margin="0,0,10,0">
+                                        <TextBlock Text="{Binding Monitoring.CountsText}" Style="{StaticResource OptionalNote}" FontSize="14"
+                                                   Foreground="{DynamicResource Brush.Primary.Pressed}" FontWeight="Normal" Margin="0"/>
+                                    </Border>
+                                    <TextBlock Text="{Binding Monitoring.AsOfText}" Style="{StaticResource OptionalNote}" Margin="0" VerticalAlignment="Center"/>
+                                    <TextBlock Text="{Binding Monitoring.RefreshNote}" Style="{StaticResource OptionalNote}" Margin="0" VerticalAlignment="Center"/>
+                                </StackPanel>
+                            </Viewbox>
                             <TextBlock Text="{Binding Monitoring.Status}" Style="{StaticResource OptionalNote}" TextWrapping="Wrap"/>
                             <DataGrid ItemsSource="{Binding Monitoring.FilteredRows}" SelectedItem="{Binding Monitoring.SelectedTableRow, Mode=TwoWay}"
                                 SelectionMode="Single" SelectionUnit="FullRow" HorizontalScrollBarVisibility="Auto" Height="300" IsReadOnly="True">

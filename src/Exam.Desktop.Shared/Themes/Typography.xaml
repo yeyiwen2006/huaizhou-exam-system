@@ -10,6 +10,7 @@
 
     <FontFamily x:Key="Font.Family">Microsoft YaHei UI, Microsoft YaHei, SimHei, SimSun</FontFamily>
     <FontFamily x:Key="Font.Family.Mono">Consolas, Cascadia Mono, Courier New</FontFamily>
+    <FontWeight x:Key="Font.Weight.Secondary">SemiBold</FontWeight>
 
     <sys:Double x:Key="Font.Size.Caption">14</sys:Double>
     <sys:Double x:Key="Font.Size.Body">14</sys:Double>

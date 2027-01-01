@@ -22,6 +22,7 @@ public sealed class GradingRevisionViewModel : BindableBase, IDisposable
     private string _historyStatus = "请选择考试以查看版本记录。";
     private CancellationTokenSource? _cancellation;
     private PreparedGradingRevision? _pending;
+    private string _pendingSource = "";
 
     public GradingRevisionViewModel(AdminApiClient api, IExamImportSourceDialog? dialog = null)
     {
@@ -102,6 +103,7 @@ public sealed class GradingRevisionViewModel : BindableBase, IDisposable
             var prepared = await PreparedGradingRevision.PrepareAsync(_api, exam, path, reason, cancellation.Token);
             if (!Current(context)) { prepared.Dispose(); return; }
             _pending = prepared;
+            _pendingSource = path;
             foreach (var question in prepared.Preview) Questions.Add(question);
             Status = $"检查通过：{prepared.Preview.Count} 题，规则版本 {prepared.Request.ExpectedVersion} → {prepared.Request.ExpectedVersion + 1}。尚未发布；请核对下方答案与满分。";
         }
@@ -122,7 +124,7 @@ public sealed class GradingRevisionViewModel : BindableBase, IDisposable
         if (_pending is null) { if (CheckInputs()) Status = "请先检查并核对规则预览，再确认发布。"; return; }
         if (_pending.Request.ExamId != ExamId)
         { Status = "另一场考试的发布结果尚未确认，请返回原考试重试同一份规则预览。"; return; }
-        var prepared = _pending; var context = _context; var exam = ExamId;
+        var prepared = _pending; var context = _context; var exam = ExamId; var source = _pendingSource;
         using var cancellation = StartOperation();
         IsBusy = true;
         try
@@ -131,11 +133,13 @@ public sealed class GradingRevisionViewModel : BindableBase, IDisposable
                     $"已核对 {prepared.Preview.Count} 道题的答案与满分？\n本次只发布规则版本 {prepared.Request.ExpectedVersion + 1}，不更换试卷。\n修改原因：{prepared.Request.Reason}\n发布后旧报表失效，全部已收答卷按新规则重算。")) return;
             if (!Current(context)) return;
             var published = await prepared.PublishAsync(_api, cancellation.Token);
+            var scoreFile = OfflineGradingFile.Save(source, prepared.ServerId, published,
+                prepared.Request.ManifestJson!, prepared.Request.AnswerKeyJson!);
             if (ReferenceEquals(_pending, prepared)) { _pending = null; prepared.Dispose(); }
             if (!Current(context)) return;
             _completed = true; _publishedVersion = published.Versions.GradingVersion;
             PublishedText = $"规则发布成功：规则版本 {published.Versions.GradingVersion}，试卷版本 {published.Versions.PaperVersion}。" +
-                "发布成功只说明服务器已切换规则版本，成绩是否重算完见下一行。";
+                "发布成功只说明服务器已切换规则版本，成绩是否重算完见下一行。" + scoreFile;
             Status = "规则修订已提交；重算期间旧报表不可查询或导出。";
             await RefreshHistoryAsync();
             try { await ReadStatusAsync(exam, context, cancellation.Token); }
