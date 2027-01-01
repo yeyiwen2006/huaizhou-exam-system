@@ -162,7 +162,7 @@ public sealed class StudentSession : ObservableObject
     {
         if (HasSubmitted(examId)) return;
         _awaitingReceipts.Add(examId);
-        SubmissionRecoveryStatus = $"“{name}”的最终答卷已由考务端保存，正在等待服务器确认。";
+        SubmissionRecoveryStatus = $"{name}的最终答卷已由考务端保存，正在等待服务器确认。";
     }
 
     internal bool AwaitingReceipt(string examId) => _awaitingReceipts.Contains(examId);
