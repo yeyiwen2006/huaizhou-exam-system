@@ -215,7 +215,7 @@ public sealed class ReportWorkbookWriter
         }
     }
 
-    private static void Score(IXLCell cell, ExactRational score)
+    public static void Score(IXLCell cell, ExactRational score)
     {
         var text = ScoreText(score);
         if (!score.TryFormatFiniteDecimal(out _) || !TryExcelNumber(text, out var number))

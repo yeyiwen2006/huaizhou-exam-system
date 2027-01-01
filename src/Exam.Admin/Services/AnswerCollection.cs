@@ -1,5 +1,6 @@
 using System.Net;
 using Exam.Contracts.Submissions;
+using Exam.Domain.Reporting;
 
 namespace Exam.Admin.Services;
 
@@ -13,6 +14,7 @@ internal sealed class AnswerCollection : IDisposable
     private readonly Dictionary<string,long> _retryAfter = [];
     private AnswerBackupStore? _store;
     private DateTimeOffset? _serverNow;
+    private long _readAt;
     private bool _offline;
     private string? _problem, _recoveryNotice;
     private string _networkNotice = string.Empty;
@@ -38,11 +40,35 @@ internal sealed class AnswerCollection : IDisposable
 
     public AnswerBackup? Read(string id) => _expired || _ct.IsCancellationRequested ? null : _store?.Read(id);
 
+    internal bool CanScore(CollectionExam exam) => !exam.ResultsReady && (exam.Ended ||
+        _serverNow?.AddMilliseconds(Environment.TickCount64 - _readAt) >= exam.End);
+
+    internal string? Comparison(CollectionExam exam) => !exam.ResultsReady || _store?.Result(exam.ExamId) is not { } result
+        ? null : result.ComparedVersion == exam.GradingVersion ? result.Comparison : "正在核对最近一次临时成绩…";
+
+    internal async Task<string> ExportScoresAsync(string examId, string rules, string[] copies, string path)
+    {
+        var data = Read(examId);
+        if (data is null || !CanScore(data.Exam.Info))
+            throw new InvalidDataException("考试尚未结束或已生成正式成绩。");
+        var store = _store!;
+        return await Task.Run(() =>
+        {
+            var result = TemporaryScores.Export(data,rules,copies,path,
+                () => Read(examId)?.Exam.Info == data.Exam.Info);
+            try { store.SaveResult(result); }
+            catch (Exception) { return result.Summary + "未保存自动核对记录，请保留导出的表格。"; }
+            return result.Summary + "正式成绩生成后将在本机自动核对。";
+        },_ct);
+    }
+
     private async Task RunAsync()
     {
         CollectionListener? listener = null;
         Task? receiving = null;
         Task recovery = Task.CompletedTask;
+        Task comparison = Task.CompletedTask;
+        long nextComparison = 0;
         try
         {
             _store = await Task.Run(() => new AnswerBackupStore(_api.AnswerBackupDirectory, Server, Operator), _ct);
@@ -68,12 +94,20 @@ internal sealed class AnswerCollection : IDisposable
                     _ct.ThrowIfCancellationRequested();
                     await Task.Run(() => _store.Merge(batch), _ct);
                     _serverNow = batch.AsOf;
+                    _readAt = Environment.TickCount64;
                     _offline = false;
                     _problem = null;
                     if (batch.Exams.All(e => e.Students.Length == 0 || e.Ended && e.Students.All(r => r.ReceiptId is not null)))
                         interval = 5000;
                     // A slow upload must not delay station registration or the next roster update.
                     if (recovery.IsCompleted) recovery = ReconcileAsync(batch);
+                    if (comparison.IsCompleted && Environment.TickCount64 >= nextComparison &&
+                        batch.Exams.FirstOrDefault(e => e.ResultsReady && _store.Result(e.ExamId) is { } saved &&
+                            saved.ComparedVersion != e.GradingVersion) is { } ready)
+                    {
+                        nextComparison = Environment.TickCount64 + 20000;
+                        comparison = CompareAsync(ready);
+                    }
                 }
                 catch (AdminApiException error) when (error.StatusCode is HttpStatusCode.Unauthorized or HttpStatusCode.Forbidden)
                 {
@@ -97,10 +131,28 @@ internal sealed class AnswerCollection : IDisposable
         {
             if (!_ct.IsCancellationRequested) _lifetime.Cancel();
             try { await recovery; } catch (OperationCanceledException) { }
+            await comparison;
             if (receiving is not null) try { await receiving; } catch (Exception) { }
             listener?.Dispose();
             _store?.Dispose();
         }
+    }
+
+    private async Task CompareAsync(CollectionExam exam)
+    {
+        try
+        {
+            var store = _store!;
+            var result = store.Result(exam.ExamId)!;
+            using var timeout = CancellationTokenSource.CreateLinkedTokenSource(_ct);
+            timeout.CancelAfter(TimeSpan.FromSeconds(18));
+            var status = await _api.GetReportStatusAsync(exam.ExamId,timeout.Token);
+            if (status.SnapshotId is null || status.GradingVersion != exam.GradingVersion) return;
+            var official = await _api.GetReportAsync(exam.ExamId,status.SnapshotId,timeout.Token);
+            await Task.Run(() => store.SaveResult(
+                result.Compare(status.GradingVersion,ReportJson.Read(official).StudentTotals),result),_ct);
+        }
+        catch (Exception) { /* Keep the last export pending for the next successful connection. */ }
     }
 
     private async Task ReconcileAsync(CollectionBatch batch)
@@ -171,7 +223,7 @@ internal sealed class AnswerCollection : IDisposable
             throw new InvalidOperationException("原机有较新的作答尚未确认，已保留副本。请刷新本人的进度后再换机。",e);
         }
         if (candidate.WaitingFinal)
-            throw new InvalidOperationException("该生已锁卷并完成补交，请刷新收卷记录。");
+            throw new InvalidOperationException("该生已锁定答卷并完成补交，请刷新收卷记录。");
     }
 
     public void Dispose() => _lifetime.Cancel();

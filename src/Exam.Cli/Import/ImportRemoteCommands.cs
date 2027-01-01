@@ -106,6 +106,7 @@ internal static partial class ExamCli
                     $"共 {read.Manifest!.Files.Count} 个材料文件。");
                 Console.WriteLine($"工作副本已保留当前规则版本 {snapshot.Versions.GradingVersion} 的完整答案与计分字段；历史归档没有被改写。");
                 Console.WriteLine("材料目录：" + Path.GetFullPath(output!));
+                Console.WriteLine(OfflineGradingFile.SaveFromArchive(output!, api.ServerId!, snapshot, read));
                 Console.WriteLine("该目录含题目源文件与独立答案，仅向当前账户开放；改完后用 import preview 重新检查。");
                 return 0;
             }
@@ -115,6 +116,7 @@ internal static partial class ExamCli
                 throw new ArgumentException("所确认的考试名称与保存的预览不一致。");
             var result = await new ImportPipeline(api).PublishAsync(preview, cancellationToken);
             Console.WriteLine($"正式发布成功：{preview.ExamName}，试卷版本 {result.Versions.PaperVersion}，规则版本 {result.Versions.GradingVersion}。");
+            Console.WriteLine(preview.SaveScoreFile(result));
             Console.WriteLine("此回执不代表所有学生端均已更新，请在设备监控中核对。预览与原请求已保留，重复执行不会创建第二份试卷。");
             return 0;
         }

@@ -17,6 +17,7 @@ namespace Exam.Admin.ViewModels;
 /// </summary>
 public sealed class MonitoringViewModel : BindableBase, IDisposable
 {
+    internal const string DeviceDecisionFailure = "保留设备未确认";
     private readonly AdminApiClient _api;
     internal Func<string,string,Task>? BeforeDeviceChange { get; set; }
     private readonly IFileDialogService _dialogs;
@@ -250,7 +251,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
             () => ConnectionReady && !string.IsNullOrWhiteSpace(ExamId), SetError);
         LoadAnswersCommand = new AsyncRelayCommand(LoadSelectedAnswersAsync, () => SelectedRow is not null);
         DecideDeviceCommand = new AsyncRelayCommand(DecideDeviceAsync,
-            () => !_disposed && ConnectionReady && HasDecisionSelection, e => CommandFailed("保留设备未确认", e));
+            () => !_disposed && ConnectionReady && HasDecisionSelection, e => CommandFailed(DeviceDecisionFailure, e));
         ResendStartCommand = new AsyncRelayCommand(ResendStartAsync, () => CanResendBatch(CommandEventType.Start),
             e => CommandFailed("开始指令重发未确认", e));
         RequestReuploadCommand = new AsyncRelayCommand(RequestReuploadAsync, () => CanResendBatch(CommandEventType.End),
@@ -682,7 +683,7 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
     {
         // 只写数据新鲜度提示：状态栏留给考务的操作反馈，自动刷新不覆盖它。
         RefreshNote = _asOf is not null && exception is System.Net.Http.HttpRequestException
-            ? "自动刷新失败，请核对网络后重试。"
+            ? "自动刷新失败，请检查网络后重试。"
             : $"自动刷新失败：{FriendlyErrors.Describe(exception)}";
     }
 

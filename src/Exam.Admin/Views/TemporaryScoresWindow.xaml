@@ -1,0 +1,41 @@
+<Window x:Class="Exam.Admin.Views.TemporaryScoresWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="导出临时成绩表" Width="690" SizeToContent="Height" ResizeMode="NoResize"
+        WindowStartupLocation="CenterOwner" ShowInTaskbar="False" UseLayoutRounding="True"
+        Background="{DynamicResource Brush.Background}" FontFamily="{DynamicResource Font.Family}">
+    <StackPanel Margin="24,20">
+        <TextBlock Text="导出临时成绩表" FontSize="18" FontWeight="SemiBold" Margin="0,0,0,16"
+                   Foreground="{DynamicResource Brush.Primary.Pressed}"/>
+        <Border Style="{StaticResource Card}">
+            <StackPanel>
+                <TextBlock Text="本场考试的计分文件" Style="{StaticResource FieldLabel}" Margin="0,0,0,8"/>
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" x:Name="SelectRules" Click="SelectRulesClick" Style="{StaticResource Btn.Secondary}"
+                            Content="选择文件" Margin="12,0,0,0" MinWidth="108"/>
+                    <TextBox x:Name="Rules" Style="{StaticResource Tbx.Base}" IsReadOnly="True" VerticalContentAlignment="Center"/>
+                </DockPanel>
+                <TextBlock Text="其他考务端的答案备份（选填，可多选其他考务端导出的全场答案表，已包含本机备份）"
+                           Style="{StaticResource FieldLabel}" Margin="0,22,0,8" TextWrapping="Wrap"/>
+                <DockPanel>
+                    <Button DockPanel.Dock="Right" x:Name="SelectCopies" Click="SelectCopiesClick" Style="{StaticResource Btn.Secondary}"
+                            Content="选择 Excel" Margin="12,0,0,0" MinWidth="108"/>
+                    <Button DockPanel.Dock="Right" x:Name="Clear" Click="ClearClick" Style="{StaticResource Btn.Secondary}"
+                            Content="清空" Margin="12,0,0,0" MinWidth="64" Visibility="Collapsed"/>
+                    <TextBox x:Name="Copies" Style="{StaticResource Tbx.Base}" IsReadOnly="True" VerticalContentAlignment="Center"/>
+                </DockPanel>
+            </StackPanel>
+        </Border>
+        <Border Style="{StaticResource Card.Info}" Padding="14,10" Margin="0,14,0,0">
+            <TextBlock x:Name="Hint" Style="{StaticResource BodyText}" Foreground="{DynamicResource Brush.Primary.Pressed}"
+                       Text="只计已交卷和已锁定并备份、待交至服务器的答卷。缺失和冲突单列，临时成绩不写入服务器。"/>
+        </Border>
+        <TextBlock x:Name="Error" Style="{StaticResource BodyText}" Foreground="{DynamicResource Brush.Danger.Pressed}"
+                   Margin="0,10,0,0" Visibility="Collapsed"/>
+        <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,18,0,0">
+            <Button x:Name="Cancel" Content="取消" Style="{StaticResource Btn.Secondary}" MinWidth="100" IsCancel="True" Margin="0,0,12,0"/>
+            <Button x:Name="Export" Content="导出临时成绩表" Style="{StaticResource Btn.Primary}" IsEnabled="False"
+                    Click="ExportClick" Padding="18,0" Margin="0"/>
+        </StackPanel>
+    </StackPanel>
+</Window>

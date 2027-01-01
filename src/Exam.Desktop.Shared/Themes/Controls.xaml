@@ -473,7 +473,7 @@
 
     <Style TargetType="DataGridColumnHeader">
         <Setter Property="FontFamily" Value="{DynamicResource Font.Family}" />
-        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="FontWeight" Value="{DynamicResource Font.Weight.Secondary}" />
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}" />
         <Setter Property="Background" Value="{DynamicResource Brush.Surface.Alt}" />
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border}" />

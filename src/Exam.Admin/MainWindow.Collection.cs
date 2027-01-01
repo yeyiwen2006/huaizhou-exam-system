@@ -58,8 +58,10 @@ public partial class MainWindow
                 s.Server.Name,s.Server.Admission,s.Server.DeviceNumber,
                 s.HasAnswers ? s.Answers!.Count(item => item.Value.Kind != AnswerKind.Empty).ToString() : "—",
                 s.Source,s.Saved?.ToOffset(TimeSpan.FromHours(8)).ToString("HH:mm:ss") ?? "—",s.State)).ToArray();
-            dialog.Present(service.Status,counts,rows,service.Warning);
+            dialog.Present(service.Status,counts,rows,service.Warning,
+                service.CanScore(data.Exam.Info),service.Comparison(data.Exam.Info));
         }
+        dialog.SaveScoresAsync = (rules,copies,path) => service.ExportScoresAsync(examId,rules,copies,path);
         dialog.SaveAsync = path =>
         {
             var data = service.Read(examId) ?? throw new InvalidOperationException();

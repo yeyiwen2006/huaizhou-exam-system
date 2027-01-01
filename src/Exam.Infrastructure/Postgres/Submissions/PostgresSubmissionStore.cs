@@ -536,6 +536,7 @@ public sealed class PostgresSubmissionStore : ISubmissionStore
                     current_question_id = EXCLUDED.current_question_id,
                     last_synced_at = EXCLUDED.last_synced_at
              WHERE EXCLUDED.answer_version > exam.participation_progress.answer_version
+               AND EXCLUDED.paper_version >= exam.participation_progress.paper_version
             RETURNING exam_id, candidate_id, participation_id, device_id
             )
             INSERT INTO exam.progress_idempotency

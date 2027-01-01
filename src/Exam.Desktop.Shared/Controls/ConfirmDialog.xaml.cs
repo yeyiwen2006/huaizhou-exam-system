@@ -30,10 +30,11 @@ public partial class ConfirmDialog : Window
         Create(owner, title, body, confirmText, cancelText, isDanger, defaultToCancel).ShowDialogAsync();
 
     /// <summary>只提示手动操作的失败。已有窗口时保留页内提示，不排队，也不等待用户关闭。</summary>
-    public static void ShowNotice(Window owner, string title, string message)
+    public static void ShowNotice(Window owner, string title, string message, bool centerTitle = false)
     {
         if (!owner.IsVisible || !owner.IsEnabled || owner.OwnedWindows.OfType<Window>().Any(w => w.IsVisible)) return;
         var dialog = Create(owner, title, message, "确定", null, false, false);
+        if (centerTitle) dialog.TitleText.TextAlignment = TextAlignment.Center;
         dialog.ConfirmButton.IsDefault = true;
         dialog.Show();
     }

@@ -49,6 +49,10 @@ public sealed partial class PreparedExamImport : IDisposable
     internal bool IsDisposed { get; private set; }
     internal UploadExamBundleRequest? Upload { get; set; }
     public string Source { get; }
+    public string SaveScoreFile(ExamVersionSnapshot published) => MatchesPublication(published)
+        ? OfflineGradingFile.Save(Workspace.Persistent ? Workspace.Root : Source, LogicalServerId!, published,
+            ManifestJson, AnswerJson, Workspace.Persistent)
+        : throw new InvalidOperationException("发布回执与当前预览不符。");
     public IReadOnlyList<ImportPreviewQuestion> Questions { get; }
 
     /// <summary>发布备注。未填写时，首次导入用固定文案，修订留空。</summary>

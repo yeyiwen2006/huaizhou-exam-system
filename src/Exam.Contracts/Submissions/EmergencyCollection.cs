@@ -17,6 +17,9 @@ public sealed record CollectionExam(string ExamId, string Name, DateTimeOffset S
 {
     public Dictionary<string,string[]> Options { get; init; } = [];
     public long PaperVersion { get; init; }
+    public long GradingVersion { get; init; }
+    public string RuleSetId { get; init; } = "";
+    public bool ResultsReady { get; init; }
 }
 public sealed record CollectionStudent(string ParticipationId, string CandidateId, string Name, string ClassText,
     string Admission, string DeviceId, string DeviceNumber, long EntryVersion, long AuthorizationVersion,

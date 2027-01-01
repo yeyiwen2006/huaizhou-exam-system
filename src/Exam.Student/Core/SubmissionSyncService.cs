@@ -483,6 +483,10 @@ public sealed class SubmissionSyncService(
                 $"答题进度已由服务器确认（版本 {saved.AnswerVersion}）；每 60 秒重报原快照，新修改及时上报。");
             return ProgressInterval;
         }
+        // A station can have relayed the next committed edit while this older request was in flight.
+        // Retry only a newly saved snapshot. A conflict on the latest edit still needs attention.
+        if (response?.Error?.Code == ErrorCodes.VersionConflict && answers.PublicProgressVersion > request.AnswerVersion)
+            return TimeSpan.Zero;
         return await HandleErrorAsync(response?.Error, "进度尚未同步", progress: true).ConfigureAwait(false);
     }
 

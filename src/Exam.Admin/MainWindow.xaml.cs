@@ -405,7 +405,8 @@ public partial class MainWindow : Window
     }
 
     private void OnOperationFailed(string title, string message) =>
-        Exam.Desktop.Shared.Controls.ConfirmDialog.ShowNotice(this, title, message);
+        Exam.Desktop.Shared.Controls.ConfirmDialog.ShowNotice(this, title, message,
+            centerTitle: title == MonitoringViewModel.DeviceDecisionFailure);
 
     private void MainWindow_OnClosed(object? sender, EventArgs e)
     {

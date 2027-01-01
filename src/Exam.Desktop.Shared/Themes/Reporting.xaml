@@ -39,7 +39,7 @@
     <Style x:Key="Report.ColumnHeader" TargetType="DataGridColumnHeader">
         <Setter Property="FontFamily" Value="{DynamicResource Font.Family}"/>
         <Setter Property="FontSize" Value="{DynamicResource Font.Size.Caption}"/>
-        <Setter Property="FontWeight" Value="SemiBold"/>
+        <Setter Property="FontWeight" Value="{DynamicResource Font.Weight.Secondary}"/>
         <Setter Property="Foreground" Value="{DynamicResource Brush.Text.Secondary}"/>
         <Setter Property="Background" Value="{DynamicResource Brush.Background}"/>
         <Setter Property="BorderBrush" Value="{DynamicResource Brush.Border}"/>

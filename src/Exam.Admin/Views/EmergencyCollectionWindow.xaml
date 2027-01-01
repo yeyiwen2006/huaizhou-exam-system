@@ -10,7 +10,9 @@
             <RowDefinition Height="*"/><RowDefinition Height="Auto"/>
         </Grid.RowDefinitions>
         <DockPanel Margin="0,0,0,14">
-            <Button DockPanel.Dock="Right" Content="导出全场答案 Excel" Style="{StaticResource Btn.Primary}"
+            <Button DockPanel.Dock="Right" Content="导出临时成绩表" Style="{StaticResource Btn.Secondary}"
+                    x:Name="Temporary" Click="TemporaryClick" Margin="12,0,0,0" Padding="16,0" Visibility="Collapsed"/>
+            <Button DockPanel.Dock="Right" Content="导出全场答案表" Style="{StaticResource Btn.Primary}"
                     x:Name="Export" Click="ExportClick" Margin="12,0,0,0" Padding="18,0"/>
             <TextBlock Text="学生答案备份" FontSize="18" FontWeight="SemiBold" TextTrimming="CharacterEllipsis"
                        VerticalAlignment="Center" Foreground="{DynamicResource Brush.Primary.Pressed}"/>
@@ -30,7 +32,7 @@
                 <DataGridTextColumn Header="已答题数" Binding="{Binding Count}" Width="98" MinWidth="88"/>
                 <DataGridTextColumn Header="备份方式" Binding="{Binding Source}" Width="115" MinWidth="100"/>
                 <DataGridTextColumn Header="最后保存" Binding="{Binding Saved}" Width="110" MinWidth="96"/>
-                <DataGridTextColumn Header="考试状态" Binding="{Binding State}" Width="*" MinWidth="144"/>
+                <DataGridTextColumn Header="考试状态" Binding="{Binding State}" Width="*" MinWidth="164"/>
             </DataGrid.Columns>
         </DataGrid>
         <DockPanel Grid.Row="3" Margin="0,16,0,0">
@@ -38,6 +40,9 @@
                     Margin="0" MinWidth="100"/>
             <StackPanel VerticalAlignment="Center" Margin="0,0,14,0">
                 <TextBlock x:Name="Warning" TextWrapping="Wrap" FontSize="14" Foreground="{DynamicResource Brush.Danger.Pressed}"/>
+                <ScrollViewer VerticalScrollBarVisibility="Auto" MaxHeight="116" HorizontalScrollBarVisibility="Disabled">
+                    <TextBlock x:Name="Comparison" TextWrapping="Wrap" FontSize="14" Foreground="{DynamicResource Brush.Primary.Pressed}" Visibility="Collapsed"/>
+                </ScrollViewer>
                 <TextBlock x:Name="Note" TextWrapping="Wrap" FontSize="14"/>
             </StackPanel>
         </DockPanel>
