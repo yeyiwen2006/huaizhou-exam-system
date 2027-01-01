@@ -58,26 +58,33 @@
         </Border>
 
         <!-- 权威状态摘要：只显示服务器返回值，不在本机重算 -->
-        <UniformGrid x:Name="SummaryCards" Grid.Row="2" Columns="3" Margin="0,0,0,10">
-            <Border Style="{DynamicResource Report.Metric}" Margin="0,0,10,0">
+        <Grid x:Name="SummaryCards" Grid.Row="2" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border Style="{DynamicResource Report.Metric}">
                 <StackPanel>
                     <TextBlock Text="实际参加考试" Style="{DynamicResource Report.MetricLabel}" />
                     <TextBlock Text="{Binding ParticipantCountText}" Style="{DynamicResource Report.MetricValue}" />
                 </StackPanel>
             </Border>
-            <Border Style="{DynamicResource Report.Metric}" Margin="0,0,10,0">
+            <Border Grid.Column="2" Style="{DynamicResource Report.Metric}">
                 <StackPanel>
                     <TextBlock Text="已回收答卷" Style="{DynamicResource Report.MetricLabel}" />
                     <TextBlock Text="{Binding CollectedCountText}" Style="{DynamicResource Report.MetricValue}" />
                 </StackPanel>
             </Border>
-            <Border Style="{DynamicResource Report.Metric}" Margin="0,0,10,0">
+            <Border Grid.Column="4" Style="{DynamicResource Report.Metric}">
                 <StackPanel>
                     <TextBlock Text="已完成计分" Style="{DynamicResource Report.MetricLabel}" />
                     <TextBlock Text="{Binding GradedCountText}" Style="{DynamicResource Report.MetricValue}" />
                 </StackPanel>
             </Border>
-        </UniformGrid>
+        </Grid>
 
         <Border Grid.Row="3" Style="{DynamicResource Report.Panel}" Margin="0,0,0,10" Padding="14,10"
                 Visibility="{Binding HasMissingParticipants, Converter={StaticResource VisibleWhenTrue}}">

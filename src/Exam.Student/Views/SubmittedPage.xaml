@@ -27,7 +27,7 @@
                         HorizontalAlignment="Center">
                     <Path Data="M4 12 L10 18 L20 6"
                           Stroke="{DynamicResource Brush.Success}"
-                          StrokeThickness="4"
+                          StrokeThickness="5"
                           StrokeStartLineCap="Round"
                           StrokeEndLineCap="Round"
                           Stretch="Uniform"
