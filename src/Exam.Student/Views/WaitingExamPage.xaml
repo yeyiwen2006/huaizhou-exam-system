@@ -45,18 +45,23 @@
                                 </Border>
                             </Grid>
                         </Border>
-                        <Grid Margin="28,18,28,20">
+                        <Grid Margin="16,14,28,14">
                             <Grid.ColumnDefinitions>
                                 <ColumnDefinition Width="*" />
                                 <ColumnDefinition Width="Auto" />
                             </Grid.ColumnDefinitions>
-                            <DockPanel VerticalAlignment="Center">
-                                <Path Data="{StaticResource Icon.Clock}" Style="{StaticResource Icon.Stroke}" Margin="0,0,10,0" VerticalAlignment="Center" />
-                                <TextBlock x:Name="TimeText"
-                                           Style="{StaticResource BodyText}"
-                                           VerticalAlignment="Center"
-                                           Text="—" />
-                            </DockPanel>
+                            <StackPanel>
+                                <StackPanel.Resources>
+                                    <SolidColorBrush x:Key="Brush.Info.Soft" Color="Transparent" />
+                                </StackPanel.Resources>
+                                <DockPanel Margin="12,8,0,4">
+                                    <Path Data="{StaticResource Icon.Clock}" Style="{StaticResource Icon.Stroke}" Margin="0,0,8,0" VerticalAlignment="Center" />
+                                    <TextBlock x:Name="TimeText" Style="{StaticResource BodyText}"
+                                               VerticalAlignment="Center" TextWrapping="Wrap" Text="—" />
+                                </DockPanel>
+                                <controls:Banner Level="Info" IsOpen="True"
+                                                 Message="请阅读考试说明，试题下载完成后点击“确认参加考试”。开考前试题保持加密，开考时自动解锁。" />
+                            </StackPanel>
                             <TextBlock x:Name="CountdownText"
                                        Grid.Column="1"
                                        Style="{StaticResource SectionTitle}"
@@ -68,11 +73,6 @@
                         </Grid>
                     </StackPanel>
                 </Border>
-
-                <controls:Banner Level="Info"
-                                IsOpen="True"
-                                Message="请阅读考试说明，试题下载完成后点击“确认参加考试”。开考前试题保持加密，开考时自动解锁。"
-                                Margin="0,16,0,0" />
 
                 <!-- 考试说明（全部科目全部题型） -->
                 <Border Style="{StaticResource Card}" Margin="0,16,0,0">
@@ -130,7 +130,7 @@
                             <Border Style="{StaticResource IconTile}" Width="32" Height="32" CornerRadius="8" VerticalAlignment="Center">
                                 <Path Style="{StaticResource IconTile.Glyph}" Data="{StaticResource Icon.Lock}" Width="16" Height="16" />
                             </Border>
-                            <TextBlock Style="{StaticResource SectionTitle}" Text="参加考试确认" Margin="12,0,0,0" VerticalAlignment="Center" />
+                            <TextBlock Style="{StaticResource SectionTitle}" Text="确认参加考试" Margin="12,0,0,0" VerticalAlignment="Center" />
                         </DockPanel>
                         <TextBlock x:Name="ConfirmHint" Style="{StaticResource BodyText}" Margin="0,8,0,0" TextWrapping="Wrap"
                                    Text="试题和考试说明下载完成后，才能确认参加考试。" />

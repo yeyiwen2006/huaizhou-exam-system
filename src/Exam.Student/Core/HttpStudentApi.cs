@@ -194,6 +194,10 @@ public sealed partial class HttpStudentApi : IStudentApi, IStudentPresenceApi, I
         Exam.Contracts.Administration.UpdateDevicePresenceRequest request, CancellationToken ct = default) =>
         SendAsync<Exam.Contracts.Administration.DevicePresenceReceipt>(HttpMethod.Post, "/api/v1/student/presence", request, true, ct);
 
+    internal async Task<StationDirectory> GetCollectionStationsAsync(RegisterAnswerKey? binding, CancellationToken ct) =>
+        RequireResult(await SendAsync<StationDirectory>(binding is null ? HttpMethod.Get : HttpMethod.Post,
+            binding is null ? "/api/v1/student/collection-stations" : "/api/v1/student/answer-key", binding, true, ct));
+
     public Task<ApiEnvelope<PersistedProgress>> SyncProgressAsync(
         SyncProgressRequest request, CancellationToken ct = default) =>
         SendAsync<PersistedProgress>(HttpMethod.Put, "/api/v1/submissions/progress", request, true, ct);
@@ -329,7 +333,8 @@ public sealed partial class HttpStudentApi : IStudentApi, IStudentPresenceApi, I
             // Spread one retry across seats without changing the request ID or answer bytes.
             // Clock and presence already have their own periodic refresh.
             if (retryAfter is { } delay && delay >= TimeSpan.Zero && delay <= TimeSpan.FromSeconds(3) &&
-                typeof(T) != typeof(ServerTimeSnapshot) && !path.StartsWith("/api/v1/student/presence", StringComparison.Ordinal))
+                typeof(T) != typeof(ServerTimeSnapshot) && typeof(T) != typeof(StationDirectory) &&
+                !path.StartsWith("/api/v1/student/presence", StringComparison.Ordinal))
             {
                 await Task.Delay(delay + TimeSpan.FromMilliseconds(Random.Shared.Next(100, 751)), attemptToken);
                 (response, retryAfter) = await SendOnceAsync<T>(method, path, bytes, authenticated, identityGeneration, attemptToken);

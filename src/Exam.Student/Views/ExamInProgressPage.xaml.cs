@@ -87,6 +87,7 @@ public partial class ExamInProgressPage : UserControl
         InitializeComponent();
         DataContext = App.Services.Session;
 
+        if (App.Services.Api is HttpStudentApi http) runtime.StartCollection(http, App.AppDataDirectory);
         _sync = new SubmissionSyncService(App.Services.Api, runtime, device, focus: _focus);
         _sync.StatusChanged += OnSyncStatusChanged;
 
@@ -228,8 +229,6 @@ public partial class ExamInProgressPage : UserControl
             return "本机暂停作答，已作答内容已保留。请联系监考人员。";
         if (_syncStopped || _sync.Phase == SubmissionSyncPhase.Blocked)
             return "作答内容已保存在本机，但暂时无法同步到服务器。请联系监考人员。";
-        if (_runtime.HasFixedSubmission && _sync.Phase != SubmissionSyncPhase.Confirmed)
-            return "正在提交答卷，尚未收到服务器确认，请勿关闭程序。";
         if (_sync.Phase == SubmissionSyncPhase.WaitingRetry)
             return "网络连接中断，作答内容已保存在本机，恢复后将自动同步。";
         return null;
@@ -308,6 +307,33 @@ public partial class ExamInProgressPage : UserControl
         }
     }
 
+    private bool IsWaitingForReceipt => !_lifetime.IsCancellationRequested &&
+        _runtime.HasFixedSubmission && _runtime.Answers?.HasPendingSubmission != true &&
+        _sync.ConfirmedReceipt is null &&
+        _runtime.Manager.CurrentPhase != ExamPackageManager.Phase.Revoked &&
+        _runtime.Answers?.Status != AnswerSessionStatus.PermissionDenied;
+
+    private bool CanExitAfterBackup => IsWaitingForReceipt && _sync.FinalUploadFailed &&
+        _runtime.Collection?.FinalReceived == true;
+
+    private async void OnExitAfterBackup(object sender, RoutedEventArgs e)
+    {
+        var session = App.Services.Session;
+        if (!CanExitAfterBackup || !ReferenceEquals(session.ActiveExam, _runtime) ||
+            Window.GetWindow(this) is not { } window) return;
+        var confirmed = await ConfirmDialog.ShowAsync(window, "退出考试",
+            "考务端已保存最终答卷，服务器恢复后将自动补交。退出后将返回选择考试页面，不能再修改本场答案。确定退出考试吗？",
+            "退出考试", "继续等待", defaultToCancel: true);
+        // 弹窗期间可能已经收到正式回执并跳转到交卷成功页。
+        if (!confirmed || !CanExitAfterBackup || !ReferenceEquals(session.ActiveExam, _runtime)) return;
+        _lifetime.Cancel();
+        _clock?.Stop();
+        await session.ReleaseExamAsync();
+        session.AwaitReceipt(_exam.ExamId, _exam.Name);
+        App.Services.ResumeFixedRecovery();
+        _navigation.GoToExamSelection();
+    }
+
     /// <summary>设备裁决：本设备被撤销后返回选择考试（本机已有答案已保留）。</summary>
     private async void OnRevokedBack(object sender, RoutedEventArgs e)
     {
@@ -329,7 +355,30 @@ public partial class ExamInProgressPage : UserControl
         _runtime.Answers is { Status: AnswerSessionStatus.Active } &&
         !_runtime.HasFixedSubmission;
 
-    private bool CanAnswer => CanSubmit && QuestionView.HasQuestion && _questionRenderError is null;
+    private bool CanAnswer => CanSubmit && !ShouldEnd && QuestionView.HasQuestion && _questionRenderError is null;
+
+    private DateTimeOffset EffectiveEnd => _runtime.Manager.OverriddenScheduledEnd ??
+        _runtime.Manager.Participation?.ScheduledEnd ?? _exam.ScheduledEnd;
+    private bool ShouldEnd => App.Services.Clock.IsSynchronized && App.Services.Clock.UtcNow >= EffectiveEnd;
+    private bool _locking;
+
+    private async Task LockAtEndAsync()
+    {
+        if (_locking || _runtime.HasFixedSubmission || _lifetime.IsCancellationRequested ||
+            _runtime.Manager.CurrentPhase != ExamPackageManager.Phase.Unlocked || _runtime.IsPaperUpdateInProgress ||
+            _runtime.Answers is not { } answers || answers.HasPendingSubmission ||
+            answers.Status is AnswerSessionStatus.PermissionDenied or AnswerSessionStatus.NotStarted) return;
+        _locking = true;
+        try
+        {
+            // 到点即停止输入，沿用正常交卷的本地记录和重试队列。
+            var fix = await answers.FixSubmissionAsync(answers.FixedSubmissionId ?? $"subm-{Guid.NewGuid():N}", CancellationToken.None);
+            if (fix.Succeeded && !_lifetime.IsCancellationRequested && _sync.Phase != SubmissionSyncPhase.Confirmed)
+                App.Services.SetPresencePage("回收中", _exam.ExamId);
+        }
+        catch (Exception error) when (IsWorkbenchError(error)) { _syncStopped = true; }
+        finally { _locking = false; if (!_lifetime.IsCancellationRequested) RefreshStatus(); }
+    }
 
     private async Task InitializeWorkbenchAsync()
     {
@@ -356,6 +405,8 @@ public partial class ExamInProgressPage : UserControl
         var paper = _runtime.Paper;
         if (paper is null)
         {
+            // 提交期间保留已渲染的当前题作为浮窗背景。撤权或离开页面时仍清除试题。
+            if (IsWaitingForReceipt) return;
             InvalidateWorkbench();
             RefreshNav();
             RefreshStatus();
@@ -587,6 +638,7 @@ public partial class ExamInProgressPage : UserControl
 
     private void UpdateClock()
     {
+        if (ShouldEnd) _ = LockAtEndAsync();
         RefreshStatus();
         // 时间只取服务器时钟；尚未校时时显示占位，不使用本机时间。
         if (!App.Services.Clock.IsSynchronized)
@@ -598,7 +650,7 @@ public partial class ExamInProgressPage : UserControl
         var now = App.Services.Clock.UtcNow;
         var clock = now.ToLocalTime().ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture);
         // 优先使用 ScheduleChanged 指令中服务端下发的最新结束时间；未收到更新时回退到原始计划。
-        var scheduledEnd = _runtime.Manager.OverriddenScheduledEnd ?? _exam.ScheduledEnd;
+        var scheduledEnd = EffectiveEnd;
         var remain = scheduledEnd - now;
         ClockText.Text = remain > TimeSpan.Zero
             ? $"{clock} 距离考试结束{ExamCountdown.FormatRemaining(remain)}"
@@ -649,16 +701,12 @@ public partial class ExamInProgressPage : UserControl
                 PaperBanner.IsOpen = true;
                 return;
             }
+            Busy.IsBusy = false;
+            RefreshStatus();
             await _sync.KickAsync(_lifetime.Token);
             if (_sync.ConfirmedReceipt is { } receipt)
             {
                 NavigateToSubmitted(receipt);
-            }
-            else
-            {
-                PaperBanner.Level = StatusLevel.Info;
-                PaperBanner.Message = "正在交卷，请勿关闭程序。网络中断时系统将自动重试。";
-                PaperBanner.IsOpen = true;
             }
         }
         catch (OperationCanceledException) when (_lifetime.IsCancellationRequested) { }
@@ -673,7 +721,7 @@ public partial class ExamInProgressPage : UserControl
         {
             Busy.IsBusy = false;
             _submitting = false;
-            if (!_lifetime.IsCancellationRequested) App.Services.SetPresencePage("正在答题", _exam.ExamId);
+            if (!_lifetime.IsCancellationRequested) App.Services.SetPresencePage(_runtime.HasFixedSubmission ? "回收中" : "正在答题", _exam.ExamId);
             RefreshStatus();
         }
     }
@@ -768,16 +816,23 @@ public partial class ExamInProgressPage : UserControl
         var revoked = _runtime.Manager.CurrentPhase == ExamPackageManager.Phase.Revoked ||
                       _runtime.Answers?.Status == AnswerSessionStatus.PermissionDenied;
         RevokedOverlay.Visibility = revoked ? Visibility.Visible : Visibility.Collapsed;
+        var submitting = IsWaitingForReceipt;
+        SubmissionOverlay.Visibility = submitting ? Visibility.Visible : Visibility.Collapsed;
+        ExitAfterBackup.Visibility = CanExitAfterBackup ? Visibility.Visible : Visibility.Collapsed;
+        if (submitting)
+        {
+            var blocked = _syncStopped || _sync.Phase == SubmissionSyncPhase.Blocked;
+            SubmissionTitle.Text = blocked ? "交卷需要监考人员处理" : "正在提交答卷";
+            SubmissionMessage.Text = blocked ? "答卷已保存在本机，请联系监考人员。" :
+                CanExitAfterBackup
+                    ? "考务端已保存最终答卷，服务器恢复后将自动补交。\n你可以继续等待，也可以退出考试。"
+                    : "答卷已保存在本机，请勿关闭程序。\n网络中断时，系统会自动重试。";
+        }
 
         if ((_regionError ?? _questionRenderError) is { } displayError)
         {
             PaperBanner.Level = StatusLevel.Danger;
             PaperBanner.Message = displayError;
-        }
-        else if (_runtime.HasFixedSubmission)
-        {
-            PaperBanner.Level = StatusLevel.Info;
-            PaperBanner.Message = "正在交卷，请勿关闭程序。网络中断时系统将自动重试。";
         }
         else
         {
@@ -792,18 +847,18 @@ public partial class ExamInProgressPage : UserControl
                 _ => "试题尚未解锁，请等待开考；如已到开考时间，请联系监考人员。",
             };
         }
-        PaperBanner.IsOpen = !string.IsNullOrEmpty(PaperBanner.Message);
+        PaperBanner.IsOpen = !submitting && !string.IsNullOrEmpty(PaperBanner.Message);
 
         // 连接或试题处理的技术原因只放在悬停说明里；考生看到通俗提示。
         var runtimeError = _runtime.ConnectionError ?? _runtime.Manager.LastError;
-        RuntimeErrorBanner.IsOpen = !string.IsNullOrWhiteSpace(runtimeError);
+        RuntimeErrorBanner.IsOpen = !submitting && !string.IsNullOrWhiteSpace(runtimeError);
         RuntimeErrorBanner.Message = string.IsNullOrWhiteSpace(runtimeError) ? string.Empty : StudentMessages.ConnectionProblem;
         RuntimeErrorBanner.ToolTip = string.IsNullOrWhiteSpace(runtimeError) ? null : runtimeError;
         // 本机保存失败的技术原因只放在提示框的悬停说明里，供监考老师排查；考生看到的是底部的通俗提示。
         var localError = _localRetryError ?? _runtime.LocalStateError;
         LocalStateErrorBanner.IsOpen = false;
         LocalStateErrorBanner.Message = string.Empty;
-        var notice = StudentNotice();
+        var notice = submitting ? null : StudentNotice();
         StatusNotice.Text = notice ?? string.Empty;
         StatusNotice.ToolTip = string.IsNullOrWhiteSpace(localError) ? null : localError;
         StatusNotice.Visibility = notice is null ? Visibility.Collapsed : Visibility.Visible;

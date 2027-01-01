@@ -236,7 +236,27 @@
             </Border>
         </Grid>
 
-        <!-- 设备裁决/撤权撤销遮罩：本设备被撤销后停止作答，仅允许返回选择考试 -->
+        <Border x:Name="SubmissionOverlay" Grid.RowSpan="2" Background="#5012243F" Visibility="Collapsed">
+            <Border Style="{StaticResource Card}" HorizontalAlignment="Center" VerticalAlignment="Center"
+                    Width="440" Padding="30,26">
+                <StackPanel>
+                    <Border Background="{DynamicResource Brush.Primary.Soft}" Width="48" Height="48" CornerRadius="24"
+                            HorizontalAlignment="Center" Margin="0,0,0,14">
+                        <Path Data="{DynamicResource Icon.Clock}" Width="24" Height="24" Stretch="Uniform"
+                              Stroke="{DynamicResource Brush.Primary}" StrokeThickness="2"
+                              StrokeStartLineCap="Round" StrokeEndLineCap="Round"/>
+                    </Border>
+                    <TextBlock x:Name="SubmissionTitle" Text="正在提交答卷" Style="{StaticResource SectionTitle}"
+                               HorizontalAlignment="Center" Margin="0,0,0,10"/>
+                    <TextBlock x:Name="SubmissionMessage" Style="{StaticResource BodyText}" TextAlignment="Center"
+                               TextWrapping="Wrap" LineHeight="23" Foreground="{DynamicResource Brush.Text.Secondary}"/>
+                    <Button x:Name="ExitAfterBackup" Content="退出考试" Click="OnExitAfterBackup"
+                            Style="{StaticResource Btn.Secondary}" Visibility="Collapsed"
+                            HorizontalAlignment="Center" Margin="0,20,0,0" MinWidth="116"/>
+                </StackPanel>
+            </Border>
+        </Border>
+        <!-- 设备被撤销授权后停止作答，仅允许返回选择考试。 -->
         <Border x:Name="RevokedOverlay"
                 Grid.RowSpan="2"
                 Background="{DynamicResource Brush.Scrim}"

@@ -28,6 +28,11 @@
         <Style x:Key="Management.ServerTitle" TargetType="TextBlock" BasedOn="{StaticResource FieldLabel}">
             <Setter Property="Margin" Value="0,0,0,8"/>
             <Setter Property="Foreground" Value="{Binding (TextElement.Foreground), RelativeSource={RelativeSource AncestorType=Border}}"/>
+            <Style.Triggers>
+                <DataTrigger Binding="{Binding Tag, RelativeSource={RelativeSource AncestorType=Border}}" Value="{x:Static local:ServerCardState.Normal}">
+                    <Setter Property="FontWeight" Value="Normal"/>
+                </DataTrigger>
+            </Style.Triggers>
         </Style>
         <Style x:Key="Management.ServerText" TargetType="TextBlock" BasedOn="{StaticResource BodyText}">
             <Setter Property="TextWrapping" Value="Wrap"/>
@@ -106,7 +111,7 @@
                             </StackPanel>
                             <StackPanel Grid.Column="1">
                                 <TextBlock Text="备注（选填）" Style="{StaticResource FieldLabel}"/>
-                                <TextBox Style="{StaticResource Management.Field}" Text="{Binding HighAvailabilityReason, UpdateSourceTrigger=PropertyChanged}" MaxLength="500"/>
+                                <TextBox Style="{StaticResource Management.Field}" Margin="0,4,0,12" Text="{Binding HighAvailabilityReason, UpdateSourceTrigger=PropertyChanged}" MaxLength="500"/>
                             </StackPanel>
                         </Grid>
                         <StackPanel Orientation="Horizontal">

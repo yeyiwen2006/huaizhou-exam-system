@@ -24,6 +24,7 @@ public sealed class MainViewModel : BindableBase, IDisposable
     public const int AccountsPage = 8;
     public const int ManagementPage = 9;
     private readonly AdminApiClient _api;
+    internal AdminApiClient BusinessApi => _api;
     private readonly IExamImportService? _importService;
     private readonly Dictionary<string, (ExamSummary Summary, ExamImportViewModel ViewModel)> _examImports = new(StringComparer.Ordinal);
     private ExamImportViewModel _import;
@@ -443,11 +444,13 @@ public sealed partial class ConnectionViewModel : BindableBase
         }
     }
 
+    private bool _businessInterrupted;
+    public bool BusinessInterrupted { get => _businessInterrupted; internal set => SetProperty(ref _businessInterrupted,value); }
     public bool IsLoggedOut => !IsConnected;
     public bool IsAdministrator => IsConnected && _api.IsAdministrator;
 
     public string AccountTitle => _api.Account is { } account && IsConnected
-        ? $"{account.DisplayName}（{account.Username}）{(account.IsAdministrator ? " · 管理员" : string.Empty)}"
+        ? $"{account.DisplayName}（{account.Username}）{(account.IsAdministrator ? " 管理员" : string.Empty)}"
         : _managementUsername is { } username ? $"{username} · 服务器管理" : string.Empty;
 
     /// <summary>登录（沿用原“连接服务器”命令名，供界面和测试共用）。</summary>

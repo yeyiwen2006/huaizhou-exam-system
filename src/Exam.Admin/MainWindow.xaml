@@ -253,6 +253,10 @@
                                             <Setter Property="Text" Value="已连接" />
                                             <Setter Property="Level" Value="Success" />
                                         </DataTrigger>
+                                        <DataTrigger Binding="{Binding Connection.BusinessInterrupted}" Value="True">
+                                            <Setter Property="Text" Value="服务器连接中断" />
+                                            <Setter Property="Level" Value="Warning" />
+                                        </DataTrigger>
                                     </Style.Triggers>
                                 </Style>
                             </controls:StatusPill.Style>
@@ -267,7 +271,7 @@
                         <DockPanel>
                             <Button DockPanel.Dock="Right" Content="返回全部考试" Style="{StaticResource Btn.Secondary}" Padding="14,0"
                                     Command="{Binding BackToHomeCommand}"/>
-                            <TextBlock Text="当前考试" Style="{StaticResource FieldLabel}" Margin="0,0,12,0" VerticalAlignment="Center"/>
+                            <TextBlock Text="当前考试" Style="{StaticResource FieldLabel}" FontWeight="Normal" Margin="0,0,12,0" VerticalAlignment="Center"/>
                             <TextBlock Text="{Binding CurrentExamTitle}" Style="{StaticResource SectionTitle}" TextWrapping="Wrap"
                                        VerticalAlignment="Center" Margin="0,0,16,0"/>
                         </DockPanel>
@@ -325,7 +329,7 @@
                                 </StackPanel>
                             </Grid>
                             <TextBlock Text="修改时间备注（选填）" Style="{StaticResource FormLabel}"/>
-                            <TextBox Style="{StaticResource FormTextBox}" MaxLength="1000"
+                            <TextBox Style="{StaticResource FormTextBox}" Margin="0,0,0,12" MaxLength="1000"
                                      IsEnabled="{Binding Exam.CanEditTime}"
                                      Text="{Binding Exam.ScheduleChangeReason, UpdateSourceTrigger=PropertyChanged}"/>
                             <Border Height="1" Background="{DynamicResource Brush.Border}" Margin="0,4,0,14" />
@@ -517,7 +521,7 @@
                                 <Button Content="刷新发布状态" Style="{StaticResource ActionButton}" Margin="0" Command="{Binding Import.RefreshPublicationCommand}"/>
                             </WrapPanel>
                             <TextBlock Text="试题包来源" Style="{StaticResource FormLabel}"/>
-                            <TextBox Text="{Binding Import.SourcePath, Mode=OneWay}" Style="{StaticResource FormTextBox}" IsReadOnly="True"/>
+                            <TextBox Text="{Binding Import.SourcePath, Mode=OneWay}" Style="{StaticResource FormTextBox}" Margin="0,0,0,12" IsReadOnly="True"/>
                             <Border Style="{StaticResource Hint}" Background="{DynamicResource Brush.Primary.Soft}" Margin="0,0,0,14" Padding="14,10">
                                 <StackPanel>
                                     <StackPanel.Resources>
@@ -540,10 +544,10 @@
                                 </StackPanel>
                             </Border>
                             <TextBlock Text="备注（选填）" Style="{StaticResource FormLabel}" ToolTip="本次试题包修订的备注"/>
-                            <TextBox Text="{Binding Import.PublishReason, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FormTextBox}" IsEnabled="{Binding Import.CanEditRevisionDetails}" />
+                            <TextBox Text="{Binding Import.PublishReason, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FormTextBox}" Margin="0,0,0,12" IsEnabled="{Binding Import.CanEditRevisionDetails}" />
                             <TextBlock Text="变更题号（空格、逗号或顿号分隔；留空＝按内容自动算出）"
                                        Style="{StaticResource FormLabel}" FontWeight="Bold" TextWrapping="Wrap"/>
-                            <TextBox Text="{Binding Import.ChangedQuestionsText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FormTextBox}" IsEnabled="{Binding Import.CanEditRevisionDetails}" />
+                            <TextBox Text="{Binding Import.ChangedQuestionsText, UpdateSourceTrigger=PropertyChanged}" Style="{StaticResource FormTextBox}" Margin="0,0,0,12" IsEnabled="{Binding Import.CanEditRevisionDetails}" />
                             <WrapPanel>
                                 <Button Content="选择目录" Style="{StaticResource ActionButton}" Command="{Binding Import.SelectDirectoryCommand}"/>
                                 <Button Content="选择 ZIP" Style="{StaticResource ActionButton}" Command="{Binding Import.SelectZipCommand}"/>
@@ -583,9 +587,9 @@
                         <StackPanel>
                             <TextBlock Text="仅修改答案与计分规则" Style="{StaticResource CardHeading}" Margin="0,0,0,10"/>
                             <TextBlock Text="材料包目录（含 manifest.json 与 server-only/answer-key.json）" Style="{StaticResource FormLabel}"/>
-                            <TextBox Text="{Binding GradingRevision.PackagePath, Mode=OneWay}" Style="{StaticResource FormTextBox}" IsReadOnly="True"/>
+                            <TextBox Text="{Binding GradingRevision.PackagePath, Mode=OneWay}" Style="{StaticResource FormTextBox}" Margin="0,0,0,12" IsReadOnly="True"/>
                             <TextBlock Text="备注（选填）" Style="{StaticResource FormLabel}" ToolTip="本次答案与计分规则修订的备注"/>
-                            <TextBox Text="{Binding GradingRevision.Reason, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding GradingRevision.CanEditRevision}" Style="{StaticResource FormTextBox}"/>
+                            <TextBox Text="{Binding GradingRevision.Reason, UpdateSourceTrigger=PropertyChanged}" IsEnabled="{Binding GradingRevision.CanEditRevision}" Style="{StaticResource FormTextBox}" Margin="0,0,0,12"/>
                             <WrapPanel>
                                 <Button Content="选择材料包目录" Style="{StaticResource ActionButton}" Command="{Binding GradingRevision.SelectPackageCommand}"/>
                                 <Button Content="检查并预览" Style="{StaticResource ActionButton}" Command="{Binding GradingRevision.CheckCommand}"/>
@@ -697,6 +701,8 @@
                                         Margin="0,0,10,0" Padding="16,0" VerticalAlignment="Top"
                                         ToolTip="将本场实际参加考试的所有考生导出到 Excel，不受下方筛选条件影响。"
                                         Command="{Binding Monitoring.ExportAttendanceCommand}"/>
+                                <Button DockPanel.Dock="Right" Content="学生答案备份" Style="{StaticResource Btn.Secondary}"
+                                        Margin="0,0,10,0" Padding="16,0" VerticalAlignment="Top" Click="OnEmergencyCollection"/>
                                 <TextBlock Text="考生状态" Style="{StaticResource CardHeading}" VerticalAlignment="Center" Margin="0" />
                             </DockPanel>
                             <WrapPanel>
@@ -728,7 +734,7 @@
                             <WrapPanel VerticalAlignment="Center">
                                 <Border Background="{DynamicResource Brush.Primary.Soft}" CornerRadius="6" Padding="12,6" Margin="0,0,16,10">
                                     <TextBlock Text="{Binding Monitoring.CountsText}" Style="{StaticResource OptionalNote}" FontSize="14"
-                                               Foreground="{DynamicResource Brush.Primary.Pressed}" FontWeight="SemiBold" Margin="0"/>
+                                               Foreground="{DynamicResource Brush.Primary.Pressed}" FontWeight="Normal" Margin="0"/>
                                 </Border>
                                 <TextBlock Text="{Binding Monitoring.AsOfText}" Style="{StaticResource OptionalNote}" VerticalAlignment="Center"/>
                             </WrapPanel>

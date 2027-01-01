@@ -11,6 +11,16 @@ namespace Exam.Admin.ViewModels;
 internal static class MonitoringDisplay
 {
     /// <summary>业务状态：与连接状态分开显示，离线不改变业务状态。</summary>
+    public static string ReportedPage(ParticipationBusinessState state,string? page)
+    {
+        if (string.IsNullOrWhiteSpace(page)) return "未报告";
+        // Presence is independent of the transaction that commits the final answer.
+        if (state != ParticipationBusinessState.Answering &&
+            (page.StartsWith("正在答题",StringComparison.Ordinal) || page == "交卷确认"))
+            return "页面待更新";
+        return page;
+    }
+
     public static string BusinessState(ParticipationBusinessState state) => state switch
     {
         ParticipationBusinessState.Waiting => "候考",
@@ -56,7 +66,7 @@ internal static class MonitoringDisplay
         return $"{label}：{selected}";
     }
 
-    private static string SelectedOptions(IReadOnlyList<string> selected, IReadOnlyList<string>? options)
+    internal static string SelectedOptions(IReadOnlyList<string> selected, IReadOnlyList<string>? options)
     {
         if (selected.Count == 0) return "—";
         // Stored selection order is not necessarily the published option order.

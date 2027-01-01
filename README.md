@@ -4,7 +4,7 @@
 
 ## 部署入口
 
-双击根目录的 `生成部署包.cmd`，在 `artifacts/deployment/日期时间` 取 Windows x64 服务器、考务端、学生端和 Linux x64 服务器四个包。程序自带 .NET 运行时。Linux 服务器和混合主备见 [Linux 安装与接管](deploy/server/linux.md)。全 Windows 部署见[学校机房部署指南](部署指南.md)或[单机安装](docs/operations/single-server.md)。考试中连不上或交不了卷，在考务电脑双击 `检查两台服务器.cmd`，对照[故障排查](故障排查.md)处理。
+双击根目录的 `生成部署包.cmd`，在 `artifacts/deployment/日期时间` 取 Windows x64 服务器、考务端、学生端和 Linux x64 服务器四个包。程序自带 .NET 运行时。Linux 服务器和混合主备见 [Linux 安装与接管](deploy/server/linux.md)。全 Windows 部署见[学校机房部署指南](部署指南.md)或[单机安装](docs/operations/single-server.md)。考试中连不上或交不了卷，在考务端双击 `检查两台服务器.cmd`，对照[故障排查](故障排查.md)处理。
 
 ## 使用入口
 
@@ -20,7 +20,7 @@
 
 | 设备 | 需要准备的依赖 |
 | --- | --- |
-| 考务电脑 | Windows。编译或重新编译 TeX 试题时，需要预先安装带 XeLaTeX 的 TeX 发行版（TeX Live 或 MiKTeX），并将其可执行文件目录加入 `PATH`，使程序能找到 `xelatex`。题目使用的字体、宏包和图片也须齐备。仅管理考试、查看成绩或导入完整考试归档时不调用 XeLaTeX。 |
+| 考务端 | Windows。编译或重新编译 TeX 试题时，需要预先安装带 XeLaTeX 的 TeX 发行版（TeX Live 或 MiKTeX），并将其可执行文件目录加入 `PATH`，使程序能找到 `xelatex`。题目使用的字体、宏包和图片也须齐备。仅管理考试、查看成绩或导入完整考试归档时不调用 XeLaTeX。 |
 | 服务器 | 可访问的 PostgreSQL 18 数据库，并完成数据库、HTTPS 证书、题包证书及服务配置。执行备份、恢复或主备运维的服务器还需安装对应 PostgreSQL 18 工具，例如 `pg_basebackup`、`pg_verifybackup`、`pg_ctl`，并在部署配置中填写工具目录。服务器处理已编译的题包，无须安装 XeLaTeX。 |
 | 学生电脑 | Windows 10 19041 及以上或 Windows 11，使用与系统架构匹配的学生端发布包。无需安装 XeLaTeX、PostgreSQL 或 Office。 |
 

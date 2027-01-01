@@ -14,7 +14,6 @@
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
             <RowDefinition Height="Auto" />
-            <RowDefinition Height="Auto" />
             <RowDefinition Height="*" />
         </Grid.RowDefinitions>
 
@@ -59,42 +58,41 @@
         </Border>
 
         <!-- 权威状态摘要：只显示服务器返回值，不在本机重算 -->
-        <UniformGrid x:Name="SummaryCards" Grid.Row="2" Columns="3" Margin="0,0,0,10">
-            <Border Style="{DynamicResource Report.Metric}" Margin="0,0,10,0">
+        <Grid x:Name="SummaryCards" Grid.Row="2" Margin="0,0,0,10">
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="*" />
+                <ColumnDefinition Width="10" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Border Style="{DynamicResource Report.Metric}">
                 <StackPanel>
                     <TextBlock Text="实际参加考试" Style="{DynamicResource Report.MetricLabel}" />
                     <TextBlock Text="{Binding ParticipantCountText}" Style="{DynamicResource Report.MetricValue}" />
                 </StackPanel>
             </Border>
-            <Border Style="{DynamicResource Report.Metric}" Margin="0,0,10,0">
+            <Border Grid.Column="2" Style="{DynamicResource Report.Metric}">
                 <StackPanel>
                     <TextBlock Text="已回收答卷" Style="{DynamicResource Report.MetricLabel}" />
                     <TextBlock Text="{Binding CollectedCountText}" Style="{DynamicResource Report.MetricValue}" />
                 </StackPanel>
             </Border>
-            <Border Style="{DynamicResource Report.Metric}" Margin="0,0,10,0">
+            <Border Grid.Column="4" Style="{DynamicResource Report.Metric}">
                 <StackPanel>
                     <TextBlock Text="已完成计分" Style="{DynamicResource Report.MetricLabel}" />
                     <TextBlock Text="{Binding GradedCountText}" Style="{DynamicResource Report.MetricValue}" />
                 </StackPanel>
             </Border>
-        </UniformGrid>
+        </Grid>
 
-        <Border Grid.Row="3" Style="{DynamicResource Hint}" Background="{DynamicResource Brush.Primary.Soft}" Padding="12,6" Margin="0,0,0,10">
-            <StackPanel>
-                <TextBlock Text="{Binding Status}" Style="{DynamicResource HintText}" AutomationProperties.LiveSetting="Polite" />
-                <Expander Header="详情" Margin="0,4,0,0">
-                    <TextBlock Text="{Binding GradingVersionText, StringFormat=计分规则版本：{0}}" Style="{DynamicResource Report.MetricLabel}"/>
-                </Expander>
-            </StackPanel>
-        </Border>
-
-        <Border Grid.Row="4" Style="{DynamicResource Report.Panel}" Margin="0,0,0,10" Padding="14,10"
+        <Border Grid.Row="3" Style="{DynamicResource Report.Panel}" Margin="0,0,0,10" Padding="14,10"
                 Visibility="{Binding HasMissingParticipants, Converter={StaticResource VisibleWhenTrue}}">
             <DockPanel>
                 <TextBlock DockPanel.Dock="Top" Text="待回收答卷" Style="{DynamicResource CardTitle}" Margin="0,0,0,8" />
                 <DataGrid ItemsSource="{Binding MissingParticipants}" AutoGenerateColumns="False" IsReadOnly="True"
-                          CanUserAddRows="False" MaxHeight="110" BorderThickness="0" ColumnHeaderStyle="{DynamicResource Report.ColumnHeader}">
+                          CanUserAddRows="False" MaxHeight="110" BorderThickness="0" TextBlock.TextAlignment="Center"
+                          ColumnHeaderStyle="{DynamicResource Report.ColumnHeader}" CellStyle="{DynamicResource Report.Cell}">
                     <DataGrid.Columns>
                         <DataGridTextColumn Header="准考证号" Binding="{Binding ExamNumber}" Width="*" />
                         <DataGridTextColumn Header="姓名" Binding="{Binding DisplayName}" Width="*" />
@@ -104,6 +102,6 @@
             </DockPanel>
         </Border>
 
-        <reporting:ReportWorkspaceView Grid.Row="5" DataContext="{Binding Session}" />
+        <reporting:ReportWorkspaceView Grid.Row="4" DataContext="{Binding Session}" />
     </Grid>
 </UserControl>

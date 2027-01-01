@@ -22,6 +22,7 @@ public static class ExamApiEndpointExtensions
         api.MapParticipationApi();
         api.MapReliableCommandApi();
         api.MapSubmissionApi();
+        api.MapEmergencyCollection();
         api.MapVersioningApi();
         api.MapResourceApi();
         api.MapStudentApi();

@@ -292,6 +292,8 @@ public sealed class AppServices
         }
     }
 
+    internal void ResumeFixedRecovery() => _nextFixedRecovery = DateTimeOffset.MinValue;
+
     public async Task StopPresenceAsync()
     {
         if (!_presenceEnabled) return;

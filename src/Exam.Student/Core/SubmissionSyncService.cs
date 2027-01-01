@@ -45,6 +45,8 @@ public sealed class SubmissionSyncService(
     private long? _progressChangedAt;
     private long _syncedAt;
     private int _uploadRetryCount;
+    private volatile bool _finalUploadFailed;
+    internal bool FinalUploadFailed => _finalUploadFailed && _phase != SubmissionSyncPhase.Blocked;
     private long _observedFocusRevision = -1;
     private (long Version, AnswerSessionStatus Status, bool Fixed, bool Ended, bool Revoked) _observedState;
 
@@ -521,6 +523,7 @@ public sealed class SubmissionSyncService(
         if (!SubmissionReceiptValidation.Matches(receipt, record, runtime.Manager.ExamId, runtime.Manager.CandidateId) ||
             receipt.MatchedAnswerVersion is { } version && version != record.AnswerVersion)
             return await BlockAsync("服务器回执与原考试、考生、参加考试、提交或试卷版本不一致，已停止自动重试；原答卷保留，请人工核对。");
+        _finalUploadFailed = false;
         _receiptToSave = receipt;
         _receiptToSaveEpoch = epoch;
         var saved = await runtime.SaveSubmissionReceiptAsync(receipt, epoch, ct).ConfigureAwait(false);
@@ -556,6 +559,8 @@ public sealed class SubmissionSyncService(
 
     private TimeSpan ScheduleRetry(string message)
     {
+        // 仅正式交卷请求的失败可开放应急退出。进度上报失败或本地回执保存失败均不算。
+        if (_phase == SubmissionSyncPhase.Uploading && _receiptToSave is null) _finalUploadFailed = true;
         var delay = RetryInterval;
         if (runtime.HasFixedSubmission)
         {

@@ -50,7 +50,7 @@
 | COV-044 | 设备冲突裁决 | src/Exam.Admin/ViewModels/MonitoringViewModel.cs | decisions keep 考试名称 学生端编号 --input FILE | 按公开编号裁决；操作者来自当前登录；不确定回执重试保留原版本及设备 |
 | COV-045 | 指令重发 | src/Exam.Admin/ViewModels/MonitoringViewModel.cs | commands resend / commands reupload | 重发有效开始/结束指令及请求原答卷补传；重试固定原事件，已收卷不新建补传 |
 | COV-046 | 事件订阅 | src/Exam.Admin/ViewModels/MonitoringViewModel.cs | monitor events 名称 [起始名单版本] [间隔秒] [轮数] | 冲突及失败通知已接线；连续读取支持重试、去重、迟到快照拒绝与取消，不接设备专用Hub |
-| COV-047 | 回收通知 | src/Exam.Admin/ViewModels/MonitoringViewModel.cs | monitor watch / follow / events | 持久收齐事件已接GUI/CLI；零参试不触发，按名单版本去重；watch/follow只处理收齐 |
+| COV-047 | 回收通知 | src/Exam.Admin/ViewModels/MonitoringViewModel.cs | monitor watch / follow / events | 持久收齐事件已接GUI/CLI；无人参加考试时不触发，按名单版本去重；watch/follow只处理收齐 |
 | COV-048 | 当前计分规则/完整答卷范围及就绪 | src/Exam.Admin/ViewModels/GradingRevisionViewModel.cs | grading status | GUI/CLI已显示发布规则、未计分范围及结果就绪，发布成功不等于重算完成 |
 | COV-049 | 规则修改与重新计分 | src/Exam.Admin/ViewModels/GradingRevisionViewModel.cs | grading revise / grading publish / grading status | 独立答案与规则预览、确认发布及后台重算已接线；不重新编译试卷 |
 | COV-050 | 结果开放状态 | src/Exam.Admin/Reporting/ReportWorkspaceView.xaml | reports status | 入口已实现；模块验证由对应 profile 报告核对 |

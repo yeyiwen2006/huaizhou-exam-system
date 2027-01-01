@@ -30,7 +30,7 @@ if ($Runtime -like 'linux-*') {
         'deploy/server-capacity.example.json', 'deploy/student-failover.example.json',
         'deploy/management/Export-AdminConnection.ps1', 'docs/high-availability-management.md',
         'docs/backup-and-failover-runbook.md', 'docs/cli-usage.md', 'docs/operations/single-server.md',
-        '部署指南.md', '故障排查.md'
+        'docs/database-migrations.md', '部署指南.md', '故障排查.md'
     )
     foreach ($relative in $files) {
         $target = Join-Path $destination $relative

@@ -2,7 +2,7 @@ using Exam.Contracts.Submissions;
 
 /// <summary>
 /// “本场考试全部答卷已成功回收”事件的 CLI 侧状态机：按名单版本推进游标，
-/// 每个名单版本只发出一次，零参试者不触发；校验口径与考务端弹窗一致
+/// 每个名单版本只发出一次，无人参加考试时不触发；校验口径与考务端弹窗一致
 /// （同一端点 <c>GET /api/v1/submissions/collection/events</c>）。
 /// </summary>
 public sealed class CollectionWatch
@@ -30,7 +30,7 @@ public sealed class CollectionWatch
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(examId);
         ArgumentNullException.ThrowIfNull(page);
-        // 零参试不得触发；考试、标识、名单版本与收齐时间必须有效。
+        // 无人参加考试时不得触发；考试、标识、名单版本与收齐时间必须有效。
         if (page.Any(item => item is null || !StringComparer.Ordinal.Equals(item.ExamId, examId) ||
                 string.IsNullOrWhiteSpace(item.EventId) || item.RosterVersion < 1 || item.ParticipantCount <= 0 ||
                 item.CompletedAt == default))

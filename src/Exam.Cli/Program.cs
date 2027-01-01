@@ -107,7 +107,7 @@ internal static partial class ExamCli
     private static int PrintHelp()
     {
         Console.WriteLine("怀籀传承在线考试系统 CLI");
-        Console.WriteLine("  diagnose [--connection FILE]          在考务电脑检查两台服务器，默认读取考务端旁的 management-connection.json");
+        Console.WriteLine("  diagnose [--connection FILE]          在考务端检查两台服务器，默认读取考务端旁的 management-connection.json");
         Console.WriteLine("  management COMMAND --connection FILE --node-id ID    从该文件选择指定节点，登录和操作均可用");
         Console.WriteLine("  health [--server URL]                 检查业务服务及数据库是否就绪");
         Console.WriteLine("  time [--server URL]                   获取带服务身份的服务器时间");

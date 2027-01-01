@@ -88,8 +88,8 @@ public sealed partial class AdminApiClient
             null, CancellationToken.None);
 
     /// <summary>
-    /// 返回前校验完毕：本客户端按考试**整取**快照（从不传 roomGroupId/query），因此人数、未回收名单与参试列表互相自洽；
-    /// 服务端筛选只过滤参试列表、不调整计数与未回收名单，所以一旦将来启用筛选，这些自洽条件必须改为按返回列表计算；
+    /// 返回前校验完毕：本客户端按考试**整取**快照（从不传 roomGroupId/query），因此人数、未回收名单与参加考试的考生列表互相自洽；
+    /// 服务端筛选只过滤参加考试的考生列表、不调整计数与未回收名单，所以一旦将来启用筛选，这些自洽条件必须改为按返回列表计算；
     /// 任一字段越界、枚举未知或身份不符都整体拒绝，不把半份状态交给界面。
     /// </summary>
     internal static void RequireMonitoringSnapshot(string examId, MonitoringSnapshot? result)
@@ -110,13 +110,13 @@ public sealed partial class AdminApiClient
         var candidateIds = new HashSet<string>(StringComparer.Ordinal);
         foreach (var participant in result.Participants)
         {
-            // 同一名考生在一场考试里只能有一条权威参试记录。
+            // 同一名考生在一场考试里只能有一条权威参加考试的记录。
             if (!IsWellFormed(participant) || participant.BusinessState == ParticipationBusinessState.NotParticipating ||
                 !byId.TryAdd(participant.ParticipationId, participant) ||
                 !candidateIds.Add(participant.CandidateId))
                 throw Invalid();
         }
-        // 已回收份数必须等于真正带回执的参试记录数，否则会出现“未回收名单为空却显示已回收 3 份”的半份状态。
+        // 已回收份数必须等于真正带回执的参加考试的记录数，否则会出现“未回收名单为空却显示已回收 3 份”的半份状态。
         // 放在逐个校验之后：列表里可能含 null 元素，必须先由 IsWellFormed 拒绝。
         if (result.CollectedCount != result.Participants.Count(item => item.ReceiptId is not null))
             throw Invalid();
@@ -136,7 +136,7 @@ public sealed partial class AdminApiClient
                 matching.ReceiptId is not null || participant.ReceiptId is not null)
                 throw Invalid();
         }
-        // 已回收的参试记录必须带持久化回执标识——未持久保存不得显示为已回收。
+        // 已回收的参加考试的记录必须带持久化回执标识——未持久保存不得显示为已回收。
         if (result.Participants.Any(participant => participant.CollectionState switch
             {
                 "已回收" => string.IsNullOrWhiteSpace(participant.ReceiptId) || participant.ReceivedAt is null,
