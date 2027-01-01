@@ -307,7 +307,8 @@ public sealed class MonitoringViewModel : BindableBase, IDisposable
                 (s.Server.ParticipationId, s.Server.EntryVersion, s.Server.AuthorizationVersion, s.Server.DeviceId)).ToHashSet();
             var count = _asOf is null ? saved.Count : Rows.Count(r =>
                 saved.Contains((r.ParticipationId, r.EntryVersion, r.AuthorizationVersion, r.AuthorizedDeviceId)));
-            return $"实际参加考试 {total} 人　　已回收 {collected} 人　　已备份 {count} 人";
+            const string gap = "\u3000\u2002";
+            return $"实际参加考试 {total} 人{gap}已回收 {collected} 人{gap}已备份 {count} 人";
         }
     }
 
