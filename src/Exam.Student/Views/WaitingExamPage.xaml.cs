@@ -511,7 +511,7 @@ public partial class WaitingExamPage : UserControl
 
         var scheduledStart = _runtime?.Manager.OverriddenScheduledStart ?? _exam.ScheduledStart;
         var remain = scheduledStart - App.Services.Clock.UtcNow;
-        CountdownText.Text = remain > TimeSpan.Zero ? $"距开考 {remain:hh\\:mm\\:ss}" : "已到开考时间，请等待试题解锁";
+        CountdownText.Text = remain > TimeSpan.Zero ? $"距离开考 {remain:hh\\:mm\\:ss}" : "已到开考时间，请等待试题解锁";
     }
 
     private async Task RefreshScheduleAsync()
